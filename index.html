@@ -345,10 +345,13 @@ body.travado{overflow:hidden}
 #portal .pback:hover{color:#bcd6ea;filter:none}
 #portal .pok{min-height:19px;font-size:12.5px;color:#7fd4a6;margin-top:12px;text-align:center}
 
-/* --- "abrir direto neste computador" --- */
-#portal .pchk{display:flex;align-items:center;gap:9px;margin-top:14px;cursor:pointer;
-  font-size:12.4px;color:#90a6c0;user-select:none}
-#portal .pchk input{width:15px;height:15px;margin:0;padding:0;flex:none;accent-color:#3fa9dc;cursor:pointer}
+/* atalhos discretos: trocar para usuario e senha, remover a licenca */
+#portal .palt{width:auto;padding:0;margin-top:14px;background:none;border:0;color:#7f9ab5;
+  font-size:12.3px;font-weight:600;letter-spacing:0;text-decoration:underline;
+  text-underline-offset:3px;text-decoration-color:rgba(127,154,181,.45)}
+#portal .palt:hover{color:#bcd6ea;filter:none;text-decoration-color:currentColor}
+#portal .palt.dir{float:right;color:#b98a8a}
+#portal .palt.dir:hover{color:#ff9d9d}
 
 /* --- selo de versao no rodape do cartao --- */
 #portal .pver{margin-top:20px;padding-top:14px;border-top:1px solid rgba(255,255,255,.07);
@@ -420,10 +423,7 @@ body.travado{overflow:hidden}
           <div class="perr" id="perr"></div>
         </form>
 
-        <label class="pchk" id="pautoWrap" style="display:none">
-          <input type="checkbox" id="pauto" />
-          <span data-i18n="auto">Abrir direto neste computador</span>
-        </label>
+        <button type="button" class="palt" id="padmin" style="display:none"></button>
 
         <div class="pacts">
           <button type="button" id="b-ativar">
@@ -452,6 +452,7 @@ body.travado{overflow:hidden}
         <div class="perr" id="aerr"></div>
         <div class="pok" id="aok"></div>
         <button type="button" class="pback" data-voltar="1">← <span data-i18n="volta">Voltar</span></button>
+        <button type="button" class="palt dir" id="premove" style="display:none" data-i18n="aRem">Remover a licença deste computador</button>
       </div>
 
       <!-- ============ VISTA 3: COMPRAR LICENCA ============ -->
@@ -601,7 +602,10 @@ window.PA_CONTATO = {
         user:"Usuário",pass:"Senha",go:"Entrar",
         e1:"Navegador sem suporte a criptografia. Use um navegador atual.",
         e2:"Usuário ou senha incorretos.",
-        auto:"Abrir direto neste computador",
+        altAdm:"Entrar com usuário e senha",altLic:"Voltar e usar a licença ativa",
+        aRem:"Remover a licença deste computador",
+        aRemQ:"Remover a licença guardada neste navegador? As licenças já emitidas continuam valendo — para voltar, basta colar a chave de novo.",
+        aRemOk:"Licença removida deste navegador.",
         bAtivar:"Ativar licença",bComprar:"Comprar licença",
         bSuporte:"Suporte técnico",bManual:"Manual do usuário",
         volta:"Voltar",pverT:"ProjectARK Engenharia",
@@ -646,7 +650,10 @@ window.PA_CONTATO = {
         user:"Username",pass:"Password",go:"Sign in",
         e1:"Browser without cryptography support. Please use an up-to-date browser.",
         e2:"Incorrect username or password.",
-        auto:"Open directly on this computer",
+        altAdm:"Sign in with username and password",altLic:"Back to the active licence",
+        aRem:"Remove this licence from this computer",
+        aRemQ:"Remove the licence stored in this browser? Issued licences remain valid — paste the key again to come back.",
+        aRemOk:"Licence removed from this browser.",
         bAtivar:"Activate licence",bComprar:"Buy a licence",
         bSuporte:"Technical support",bManual:"User manual",
         volta:"Back",pverT:"ProjectARK Engenharia",
@@ -796,19 +803,25 @@ window.PA_CONTATO = {
   }
 
   var LIC=null;                      /* {n,e,s} da licença conferida, ou null */
+  /* Com licença válida o acesso é direto e os campos de senha somem. Este
+     atalho traz a porta do proprietário de volta sem apagar a licença —
+     serve para testar a ativação e voltar a entrar como administrador. */
+  var modoAdmin=false;
   function guardada(){ try{ return localStorage.getItem("pa_lic")||""; }catch(e){ return ""; } }
   function guardar(t){ try{ localStorage.setItem("pa_lic",t); }catch(e){} }
   function apagar(){ try{ localStorage.removeItem("pa_lic"); }catch(e){} }
 
   function pintarLicenca(){
     var cx=$p("plic"), ck=$p("plicK"), cv=$p("plicV"),
-        creds=$p("pcreds"), hint=$p("phint"), autow=$p("pautoWrap"),
+        creds=$p("pcreds"), hint=$p("phint"),
+        alt=$p("padmin"), rem=$p("premove"),
         bot=$p("pform")?$p("pform").querySelector("button[type=submit]"):null;
     if(!cx) return;
+    if(rem) rem.style.display=guardada()?"":"none";
     if(!LIC){
       cx.style.display="none";
       if(creds) creds.style.display="";
-      if(autow) autow.style.display="none";
+      if(alt) alt.style.display="none";
       if(hint) hint.textContent=T("hint");
       if(bot) bot.textContent=T("go");
       return;
@@ -824,11 +837,16 @@ window.PA_CONTATO = {
     else if(d===1) linha+="<br/>"+T("licDia1");
     else if(d<=30) linha+="<br/>"+sub(T("licDias"),{d:d});
     cv.innerHTML=linha;
-    /* com licença válida o acesso é direto: sem usuário e senha */
-    if(creds) creds.style.display=venc?"":"none";
-    if(hint)  hint.textContent=venc?T("hint"):"";
-    if(autow) autow.style.display=venc?"none":"flex";
-    if(bot)   bot.textContent=venc?T("go"):T("licEntrar");
+    /* com licença válida o acesso é direto: sem usuário e senha — a menos
+       que o atalho de administrador esteja ligado */
+    var senha=(venc||modoAdmin);
+    if(creds) creds.style.display=senha?"":"none";
+    if(hint)  hint.textContent=senha?T("hint"):"";
+    if(bot)   bot.textContent=senha?T("go"):T("licEntrar");
+    if(alt){
+      alt.style.display=venc?"none":"";     /* vencida já mostra a senha sozinha */
+      alt.textContent=modoAdmin?T("altLic"):T("altAdm");
+    }
   }
 
   /* ============================ ABRIR O SITE ============================ */
@@ -858,6 +876,23 @@ window.PA_CONTATO = {
     var v=$p("pverN");
     return (v&&v.textContent&&v.textContent!=="—")?(" (v"+v.textContent+")"):"";
   }
+
+  $p("padmin").addEventListener("click",function(){
+    modoAdmin=!modoAdmin;
+    msg($p("perr"),null);
+    pintarLicenca();
+    if(modoAdmin){ var u=$p("puser"); if(u&&u.focus) u.focus(); }
+  });
+
+  $p("premove").addEventListener("click",function(){
+    if(!window.confirm(T("aRemQ"))) return;
+    apagar();
+    LIC=null; modoAdmin=false;
+    pintarLicenca();
+    msg($p("aerr"),null);
+    msg($p("aok"),"aRemOk");
+    var i=$p("plicin"); if(i) i.value="";
+  });
 
   $p("b-ativar").addEventListener("click",function(){
     vista("pv-ativar");
@@ -893,9 +928,7 @@ window.PA_CONTATO = {
       ev.preventDefault();
       msg(err,null);
       /* licença válida entra direto, sem usuário e senha */
-      if(LIC&&diasAte(LIC.e)>=0){
-        var chk=$p("pauto");
-        try{ if(chk&&chk.checked) localStorage.setItem("pa_auto","1"); else localStorage.removeItem("pa_auto"); }catch(e){}
+      if(LIC&&diasAte(LIC.e)>=0&&!modoAdmin){
         registrarUsuario(LIC.n,false);
         abrir(); return;
       }
@@ -934,11 +967,7 @@ window.PA_CONTATO = {
     conferir(g).then(function(r){
       if(r.ok){
         LIC=r.dados;
-        var chk=$p("pauto"); var auto=false;
-        try{ auto=(localStorage.getItem("pa_auto")==="1"); }catch(e){}
-        if(chk) chk.checked=auto;
         pintarLicenca();
-        if(auto&&diasAte(LIC.e)>=0){ registrarUsuario(LIC.n,false); abrir(); }
       } else {
         /* chave adulterada ou de outra instalação: não serve, sai da memória */
         if(r.motivo==="aE3"||r.motivo==="aE5") apagar();
@@ -24077,8 +24106,7 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeModal();closeD
 /* ===================== SAIR =====================
    Fecha a sessão e devolve a tela de entrada. A LICENÇA continua guardada:
    quem sai não precisa colar a chave de novo, só clicar em Entrar. O que
-   cai é a sessão e a entrada automática — sem derrubar o "abrir direto
-   neste computador" o botão não teria efeito nenhum no recarregamento.  */
+   tirar a licença do navegador existe o atalho na vista de ativação.    */
 (function(){
   var b=document.getElementById("hsair");
   if(!b) return;
@@ -24087,7 +24115,6 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeModal();closeD
       sessionStorage.removeItem("pa_ok");
       sessionStorage.removeItem("pa_nome");
       sessionStorage.removeItem("pa_prop");
-      localStorage.removeItem("pa_auto");
     }catch(e){}
     location.reload();
   });
