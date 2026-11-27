@@ -1,8 +1,8 @@
 {
   "meta": {
     "titulo": "ProjectARK · Pré-dimensionamento de Equipamentos",
-    "versao": "2.15.0",
-    "atualizado_em": "2026-11-08",
+    "versao": "2.16.0",
+    "atualizado_em": "2026-11-26",
     "observacao": "Ferramenta de pré-dimensionamento de equipamentos mecânicos. Os resultados são estimativas iniciais (pré-projeto) e não substituem o cálculo detalhado nem a folha de dados do fabricante.",
     "menu": [
       {
@@ -1051,7 +1051,27 @@
       "resumo_en": "Prying action on a plate bolted to a flange: both T-stubs checked, maximum tension, shear and moment of the connection, and the minimum configuration to pass.",
       "grupo_en": "Connections",
       "subgrupo_en": "Tension Connection with Prying Action"
+    },
+    {
+      "id": "ligacao-excentrica-corte",
+      "grupo": "Ligações",
+      "subgrupo": "Excêntrica por Corte (grupo de parafusos com carga fora do CG)",
+      "subtipo": "Grupo de parafusos sob força que não passa pelo centro de gravidade, pelo método elástico e pelo centro instantâneo de rotação",
+      "fabricante": "Pré-dimensionamento",
+      "modelo": "Ligação Excêntrica por Corte",
+      "calculadora": "excentrica_corte",
+      "descricao": "O caso do console, da talabarte de mão-francesa e de qualquer chapa parafusada em que a carga chega afastada do centro de gravidade do grupo. A excentricidade transporta a carga ao CG como força mais torçor, e o parafuso mais solicitado deixa de ser o que a divisão simples sugere: ele recebe a parcela direta P/n somada vetorialmente à parcela de torção T·ri/Σrj², que cresce com a distância ao CG e aponta perpendicular ao raio. A calculadora resolve pelos dois métodos e mostra os dois lado a lado. O elástico é a superposição vetorial parafuso a parafuso, conservador e de conta fechada. O centro instantâneo de rotação é a solução de limite do AISC: o grupo gira em torno de um ponto fora dele, cada parafuso entra na curva experimental de Crawford e Kulak com deformação proporcional ao raio, e as três equações de equilíbrio dão a posição do centro e a carga última. No exercício de referência o CIR entrega 12,5 % a mais que o elástico, e esse ganho sobe com a excentricidade. Um detalhe que muda o resultado e costuma passar: a resistência que entra na curva do CIR é a MENOR entre corte e pressão de contato, não o corte puro — com chapa fina é a chapa que fecha a conta, não o parafuso. Além do grupo, a calculadora verifica a própria chapa: varre as colunas de furos procurando a seção crítica sob cortante, força normal e momento simultâneos, nas seções bruta e líquida, e testa o cisalhamento de bloco nos caminhos em U e em L. Fecha com a resistência da ligação pelo menor dos estados-limites, a relação solicitante/resistente e, quando reprova, a configuração mínima campo a campo que faz passar.",
+      "referencia": "Grupo de parafusos com carga excêntrica conforme ABNT NBR 8800:2024 com o centro instantâneo de rotação do AISC Steel Construction Manual, parte 7. Elástico: carga transportada ao CG como força mais torçor T = P·e, parcela direta P/n e parcela de torção Fi = T·ri/Σrj² perpendicular ao raio, resultante por soma vetorial. CIR: curva R = Rult·(1 − e^(−10Δ))^0,55 de Crawford e Kulak, deformação proporcional ao raio e Δmáx = 0,34 pol, com Rult tomado como o menor entre corte e pressão de contato. Cisalhamento dos parafusos pelo item 6.3.3.2 com coeficiente 0,45 ou 0,56 conforme a posição da rosca. Pressão de contato e rasgamento pelo item 6.3.3.3, com ℓf pelo menor candidato de borda e de espaçamento nas duas direções e coeficientes 1,2 e 2,4 ou 1,5 e 3,0. Chapa na seção líquida sob cortante, normal e momento simultâneos, com escoamento da seção bruta pelo item 5.2.2, ruptura da seção líquida pelo 5.2.3 e cisalhamento limitado a 0,60·fy/γa1 e 0,60·fu/γa2. Cisalhamento de bloco pelo item 6.5.6 nos caminhos em U e em L, com Cts = 1,0. Disposições construtivas pelos itens 6.3.9 a 6.3.12 e Tabela 16. Coeficientes γa1 = 1,10 e γa2 = 1,35. Validada contra o exercício de ligação excêntrica por corte do material de referência, nos dois métodos.",
+      "resumo": "Grupo de parafusos com carga fora do CG: método elástico e centro instantâneo de rotação lado a lado, chapa sob V, N e M, cisalhamento de bloco e configuração mínima para aprovar.",
+      "normas": [
+        "NBR 8800:2024",
+        "AISC SCM"
+      ],
+      "modelo_en": "Eccentric Shear Connection",
+      "resumo_en": "Bolt group loaded away from its centroid: elastic vector method and instantaneous centre of rotation side by side, plate under shear, axial force and moment, block shear, and the minimum configuration to pass.",
+      "grupo_en": "Connections",
+      "subgrupo_en": "Eccentric Shear Connection"
     }
   ],
-  "versao": "2.15.0"
+  "versao": "2.16.0"
 }

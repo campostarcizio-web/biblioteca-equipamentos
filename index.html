@@ -11701,6 +11701,894 @@ function alavancaCroqui(G){
   return D;
 }
 
+/* ============================================================================
+   LIGAÇÃO EXCÊNTRICA POR CORTE — grupo de parafusos com carga fora do CG
+   ----------------------------------------------------------------------------
+   ABNT NBR 8800:2024 (parafusos 6.3, chapa 5.2, bloco 6.5.6) com o método do
+   centro instantâneo de rotação do AISC SCM parte 7.
+
+   A carga não passa pelo centro de gravidade do grupo. Transportada ao CG, ela
+   vira força + torção, e o parafuso mais solicitado recebe a soma vetorial das
+   duas parcelas. Dois caminhos para resolver isso:
+
+   ELÁSTICO — superposição vetorial. A força direta divide igual entre os
+   parafusos; o torçor dá uma parcela proporcional ao raio e perpendicular a
+   ele, Fi = T·ri/Σrj². Simples, fechado, e CONSERVADOR: admite que o grupo
+   inteiro continua elástico até o último parafuso.
+
+   CIR — centro instantâneo de rotação. O grupo gira em torno de um ponto O
+   fora dele. A deformação de cada parafuso é proporcional à distância até O, e
+   a força sai da curva experimental de Crawford e Kulak,
+       R = Rult·(1 − e^(−10Δ))^0,55 ,  Δ em polegadas, Δmáx = 0,34 pol
+   que é não linear: o parafuso mais afastado plastifica e redistribui para os
+   outros. Três equações de equilíbrio fecham O e a carga última.
+
+   No exercício de referência a diferença é de 12,5 % — 160,23 kN pelo elástico
+   contra 180,25 kN pelo CIR. Os dois estão implementados e o usuário escolhe.
+
+   O que NÃO é óbvio e esta calculadora resolve explicitamente:
+
+   1. A pressão de contato entra no CIR pelo Rult, não depois. O parafuso que
+      esmaga a chapa antes de romper ao corte tem a sua curva truncada, e usar
+      Fv,Rd puro no CIR superestima o grupo.
+
+   2. A chapa também é verificada, não só os parafusos. Na seção líquida que
+      passa pela coluna de furos mais próxima da carga agem V, N e M ao mesmo
+      tempo, e em bracket curto é essa seção que costuma governar.
+
+   3. Carga inclinada muda o CIR de lugar. O centro não fica no eixo x: ele
+      sai sobre a perpendicular à linha de ação, e o croqui mostra onde.
+   ========================================================================== */
+
+var EX_DMAX_POL = 0.34;        /* deformação última do parafuso, AISC SCM 7-6 */
+
+/* Posições dos parafusos em cm, origem no CG do grupo. */
+function excBolts(nCol, nLin, px, py){
+  var B = [], i, j;
+  for(i = 0; i < nCol; i++) for(j = 0; j < nLin; j++)
+    B.push({x:(i - (nCol - 1) / 2) * px, y:(j - (nLin - 1) / 2) * py});
+  return B;
+}
+
+/* --------------------------------------------------------------------------
+   MÉTODO ELÁSTICO — superposição vetorial, parafuso a parafuso.
+   Como a resposta é linear em P, uma única chamada com P = 1 já dá a
+   capacidade por escala. É isso que torna a busca de mínimos barata.
+   ------------------------------------------------------------------------ */
+function excElastico(B, P, teta, ax, ay){
+  var n = B.length, i;
+  var Px = P * Math.sin(teta), Py = -P * Math.cos(teta);
+  var T = ax * Py - ay * Px;                 /* torçor em torno do CG (origem) */
+  var Sx2 = 0, Sy2 = 0;
+  for(i = 0; i < n; i++){ Sx2 += B[i].x * B[i].x; Sy2 += B[i].y * B[i].y; }
+  var Sr2 = Sx2 + Sy2;
+  var det = [], Fmax = -1, pior = null;
+  for(i = 0; i < n; i++){
+    var fx = Px / n + ((Sr2 > 0) ? (T / Sr2) * (-B[i].y) : 0);
+    var fy = Py / n + ((Sr2 > 0) ? (T / Sr2) * (B[i].x) : 0);
+    var F = Math.sqrt(fx * fx + fy * fy);
+    var d = {x:B[i].x, y:B[i].y, fx:fx, fy:fy, F:F,
+             dx:Px / n, dy:Py / n,
+             tx:((Sr2 > 0) ? (T / Sr2) * (-B[i].y) : 0),
+             ty:((Sr2 > 0) ? (T / Sr2) * (B[i].x) : 0)};
+    det.push(d);
+    if(F > Fmax){ Fmax = F; pior = d; }
+  }
+  return {Px:Px, Py:Py, T:T, Sx2:Sx2, Sy2:Sy2, Sr2:Sr2, Fmax:Fmax, pior:pior, det:det};
+}
+
+/* --------------------------------------------------------------------------
+   CIR — forças dos parafusos para um centro O, giro anti-horário.
+   ------------------------------------------------------------------------ */
+function excForcasCIR(B, Ox, Oy, Rult){
+  var n = B.length, i, rs = [], rmax = 0;
+  for(i = 0; i < n; i++){
+    var r = Math.sqrt((B[i].x - Ox) * (B[i].x - Ox) + (B[i].y - Oy) * (B[i].y - Oy));
+    rs.push(r); if(r > rmax) rmax = r;
+  }
+  if(!(rmax > 0)) return null;
+  var Fx = 0, Fy = 0, M = 0, det = [];
+  for(i = 0; i < n; i++){
+    var D = EX_DMAX_POL * (rs[i] / rmax);                  /* polegadas */
+    var R = Rult * Math.pow(1 - Math.exp(-10 * D), 0.55);
+    var ex2 = 0, ey2 = 0;
+    if(rs[i] > 1e-12){ ex2 = -(B[i].y - Oy) / rs[i]; ey2 = (B[i].x - Ox) / rs[i]; }
+    Fx += R * ex2; Fy += R * ey2; M += R * rs[i];
+    det.push({x:B[i].x, y:B[i].y, r:rs[i], D:D, R:R, fx:R * ex2, fy:R * ey2});
+  }
+  return {Fx:Fx, Fy:Fy, M:M, rmax:rmax, det:det};
+}
+
+/* Carga última do grupo pelo centro instantâneo de rotação.
+   Incógnitas Ox, Oy e Pn: Pn sai do equilíbrio de momento em torno de O e
+   sobram dois resíduos de força, resolvidos por Newton 2×2 com jacobiano
+   numérico. O chute inicial vem da solução elástica, e são tentados vários
+   afastamentos dos dois lados porque o Newton sozinho escapa em geometrias
+   muito alongadas.                                                          */
+function excCIR(B, teta, ax, ay, Rult, rapido){
+  var ux = Math.sin(teta), uy = -Math.cos(teta);
+  var nx = -uy, ny = ux;                                   /* perpendicular */
+  function dLinha(Qx, Qy){ return (Qx - ax) * uy - (Qy - ay) * ux; }
+
+  function residuo(Ox, Oy){
+    var f = excForcasCIR(B, Ox, Oy, Rult);
+    if(!f) return null;
+    var d = dLinha(Ox, Oy);
+    if(Math.abs(d) < 1e-12) return null;
+    var Pn = f.M / Math.abs(d);
+    /* O momento da carga em torno de O vale −Pn·d e o dos parafusos s·M com
+       M > 0; o equilíbrio exige s·M = Pn·d, logo o sentido segue o sinal de d. */
+    var s = (d > 0) ? 1 : -1;
+    return {r1:s * f.Fx + Pn * ux, r2:s * f.Fy + Pn * uy, Pn:Pn, f:f, s:s};
+  }
+
+  function newton(Ox, Oy){
+    var h = 1e-6, k, KMAX = rapido ? 60 : 200;
+    for(k = 0; k < KMAX; k++){
+      var r = residuo(Ox, Oy); if(!r) return null;
+      if(Math.sqrt(r.r1 * r.r1 + r.r2 * r.r2) < 1e-10) return {Ox:Ox, Oy:Oy, r:r};
+      var ra = residuo(Ox + h, Oy), rb = residuo(Ox, Oy + h);
+      if(!ra || !rb) return null;
+      var j11 = (ra.r1 - r.r1) / h, j21 = (ra.r2 - r.r2) / h;
+      var j12 = (rb.r1 - r.r1) / h, j22 = (rb.r2 - r.r2) / h;
+      var dj = j11 * j22 - j12 * j21;
+      if(Math.abs(dj) < 1e-18) return null;
+      var dx = (-r.r1 * j22 + r.r2 * j12) / dj;
+      var dy = (-r.r2 * j11 + r.r1 * j21) / dj;
+      var passo = Math.sqrt(dx * dx + dy * dy);
+      if(passo > 50){ dx = dx * 50 / passo; dy = dy * 50 / passo; }
+      Ox += dx; Oy += dy;
+      if(!isFinite(Ox) || !isFinite(Oy)) return null;
+    }
+    var rf = residuo(Ox, Oy);
+    if(!rf || Math.sqrt(rf.r1 * rf.r1 + rf.r2 * rf.r2) > 1e-4) return null;
+    return {Ox:Ox, Oy:Oy, r:rf};
+  }
+
+  var n = B.length, i, Sr2 = 0;
+  for(i = 0; i < n; i++) Sr2 += B[i].x * B[i].x + B[i].y * B[i].y;
+  var e0 = Math.abs(dLinha(0, 0));
+  /* Linha de ação passando pelo CG: não há excentricidade efetiva, o centro
+     instantâneo vai ao infinito e o grupo entra em translação pura. O limite
+     é n·Rult, e tentar achar um centro finito aqui faz o Newton convergir
+     para um ponto qualquer e devolver menos que o elástico — que é
+     impossível, porque o CIR é solução de limite e nunca fica abaixo dele. */
+  if(e0 < 1e-6){
+    var somaR = n * Rult * Math.pow(1 - Math.exp(-10 * EX_DMAX_POL), 0.55);
+    return {Ox:Infinity, Oy:Infinity, Pn:n * Rult, C:n, det:null, rmax:Infinity,
+            s:1, a0:Infinity, e:0, translacao:true, somaR:somaR};
+  }
+  var a0 = Math.max(0.25, Sr2 / (n * Math.max(e0, 1e-6)));
+  /* O centro instantâneo cai do lado OPOSTO ao da carga em relação ao CG.
+     Na varredura de mínimos basta esse lado e três afastamentos; fora dela
+     vale a pena pagar os dez pontos de partida, porque geometria muito
+     alongada faz o Newton escapar de alguns deles. */
+  var proj = ax * nx + ay * ny;
+  var melhor = null, s2, m2, nivel;
+  /* Dois níveis: o reduzido resolve mais de 99 % dos casos a um terço do
+     custo; quando ele não converge — geometria muito alongada — cai no
+     conjunto completo, para a varredura de mínimos não ficar sem CIR. */
+  for(nivel = 0; nivel < 2 && !melhor; nivel++){
+    var reduzido = (rapido && nivel === 0);
+    var MULT = reduzido ? [0.5, 1, 2] : [0.25, 0.5, 1, 2, 4];
+    var SGN = reduzido ? [(proj >= 0) ? -1 : 1] : [1, -1];
+    for(s2 = 0; s2 < SGN.length; s2++) for(m2 = 0; m2 < MULT.length; m2++){
+      var ok = newton(SGN[s2] * MULT[m2] * a0 * nx, SGN[s2] * MULT[m2] * a0 * ny);
+      if(!ok) continue;
+      if(!melhor || ok.r.Pn > melhor.r.Pn) melhor = ok;
+    }
+    if(!rapido) break;
+  }
+  if(!melhor) return null;
+  return {Ox:melhor.Ox, Oy:melhor.Oy, Pn:melhor.r.Pn, C:melhor.r.Pn / Rult,
+          det:melhor.r.f.det, rmax:melhor.r.f.rmax, s:melhor.r.s,
+          a0:Math.sqrt(melhor.Ox * melhor.Ox + melhor.Oy * melhor.Oy), e:e0};
+}
+
+/* ==========================================================================
+   CÁLCULO
+   ======================================================================== */
+function excCalc(OV){
+  var GA1 = 1.10, GA2 = 1.35;
+  function N(id){ return (OV && OV[id] !== undefined) ? OV[id] : num(id); }
+  function S(id, pad){ return (OV && OV[id] !== undefined) ? OV[id] : selv(id, pad); }
+  var RAPIDO = !!(OV && OV.__rapido);
+
+  /* ===================== 1. ENTRADAS ===================== */
+  var nCol = Math.round(N("exNCol")), nLin = Math.round(N("exNLin"));
+  var px = N("exPx"), py = N("exPy"), ebx = N("exEbx"), eby = N("exEby");
+  var espV = S("exEspec", "A325"), ESP = pfEspec(espV);
+  var diaV = S("exDiam", "P0.750"), DIA = pfDiam(diaV);
+  var fubIn = N("exFub"), roscaV = S("exRosca", "N");
+  var planos = Math.round(N("exPlanos"));
+  var tCh = N("exT"), fy = N("exFy"), fu = N("exFu");
+  var defLim = S("exDefLim", "SIM");
+  var metodo = S("exMetodo", "EL");                 /* EL = elástico · CIR */
+  var Psd = N("exPsd"), tetaG = N("exTeta");
+  var exc = N("exEx"), eyc = N("exEy");
+
+  if(!isFinite(nCol) || nCol < 1) nCol = 1;
+  if(!isFinite(nLin) || nLin < 1) nLin = 1;
+  if(!isFinite(px) || px < 0) px = 0;
+  if(!isFinite(py) || py < 0) py = 0;
+  if(!isFinite(planos) || planos < 1) planos = 1;
+  if(!isFinite(tetaG)) tetaG = 0;
+  if(!isFinite(eyc)) eyc = 0;
+  if(!isFinite(Psd) || Psd < 0) Psd = 0;
+  if(!isFinite(fubIn) || fubIn <= 0) fubIn = 0;
+
+  if(!reqOK([{id:"exNCol", v:nCol, gt:0, lt:21}, {id:"exNLin", v:nLin, gt:0, lt:21},
+             {id:"exEbx", v:ebx, gt:0}, {id:"exEby", v:eby, gt:0},
+             {id:"exT", v:tCh, gt:0, lt:200},
+             {id:"exFy", v:fy, gt:0, lt:200}, {id:"exFu", v:fu, gt:0, lt:200},
+             {id:"exEx", v:exc}, {id:"exPlanos", v:planos, gt:0, lt:5}])) return null;
+  if(nCol > 1 && !reqOK([{id:"exPx", v:px, gt:0}])) return null;
+  if(nLin > 1 && !reqOK([{id:"exPy", v:py, gt:0}])) return null;
+  if(espV === "OUTRO" && !reqOK([{id:"exFub", v:fubIn, gt:0, lt:200}])) return null;
+  if(!reqRel(Math.abs(exc) > 1e-9 || Math.abs(eyc) > 1e-9, "exEx", "exEy",
+      "não podem ser ambos zero — sem excentricidade a ligação não é excêntrica")) return null;
+  if(!reqRel(fu > fy, "exFu", "exFy", "precisa ser maior que")) return null;
+
+  var fub = (espV === "OUTRO") ? fubIn : ESP.fub;
+  var nb = nCol * nLin;
+
+  /* ===================== 2. GEOMETRIA EM cm ===================== */
+  var db = DIA.mm / 10, Ab = Math.PI * db * db / 4;
+  var dh = (DIA.mm + 1.5) / 10;                     /* furo real (rasgamento) */
+  var dd = (DIA.mm + 3.5) / 10;                     /* fictício (área líquida) */
+  var PX = px / 10, PY = py / 10, EBX = ebx / 10, EBY = eby / 10, T = tCh / 10;
+  var AX = exc / 10, AY = eyc / 10;
+  var teta = tetaG * Math.PI / 180;
+  var B = excBolts(nCol, nLin, PX, PY);
+  var Bx = 2 * EBX + (nCol - 1) * PX;               /* chapa: largura e altura */
+  var By = 2 * EBY + (nLin - 1) * PY;
+
+  /* ===================== 3. RESISTÊNCIA DE UM PARAFUSO ===================== */
+  var coefV = (ESP.comum) ? 0.45 : ((roscaV === "N") ? 0.45 : 0.56);
+  var FvRd = coefV * Ab * fub / GA2 * planos;
+
+  /* pressão de contato e rasgamento (6.3.3.3). O ℓf adotado é o MENOR entre os
+     quatro candidatos — borda e espaçamento nas duas direções — que é o que o
+     exercício de referência faz, e é conservador para qualquer direção de
+     resultante. Direção da força por parafuso varia no grupo excêntrico, e
+     amarrar o ℓf a ela daria valores maiores; aqui não se aposta nisso.    */
+  var c1 = (defLim === "SIM") ? 1.2 : 1.5, c2 = (defLim === "SIM") ? 2.4 : 3.0;
+  var LFS = [{t:"borda em x", v:EBX - dh / 2}, {t:"borda em y", v:EBY - dh / 2}];
+  if(nCol > 1) LFS.push({t:"entre colunas", v:PX - dh});
+  if(nLin > 1) LFS.push({t:"entre linhas", v:PY - dh});
+  var lf = Infinity, lfQuem = "";
+  for(var iL = 0; iL < LFS.length; iL++) if(LFS[iL].v < lf){ lf = LFS[iL].v; lfQuem = LFS[iL].t; }
+  if(!reqRel(lf > 0, "exEbx", "exPx",
+      "deixam ℓf negativo: a borda ou o espaçamento é menor que o diâmetro do furo")) return null;
+  var FcRasg = c1 * lf * T * fu / GA2;
+  var FcEsm  = c2 * db * T * fu / GA2;
+  var FcRd = Math.min(FcRasg, FcEsm);
+  var FcQuem = (FcRasg <= FcEsm) ? ("rasgamento, " + c1.toFixed(1).replace(".", ",") + "·ℓf") :
+                                   ("esmagamento, " + c2.toFixed(1).replace(".", ",") + "·db");
+  var Rult = Math.min(FvRd, FcRd);                  /* o que limita o parafuso */
+
+  /* ===================== 4. OS DOIS MÉTODOS ===================== */
+  /* Braço EFETIVO da carga: a distância do CG à LINHA DE AÇÃO, não ao ponto
+     de aplicação. Carga vertical aplicada em (0 ; 200) tem ex = 0 e ey = 200
+     e mesmo assim passa pelo CG — não há excentricidade nenhuma. */
+  var e0ef = Math.abs((0 - AX) * (-Math.cos(teta)) - (0 - AY) * Math.sin(teta));
+  var semExc = (e0ef < 0.05);
+  var EL1 = excElastico(B, 1.0, teta, AX, AY);      /* resposta unitária */
+  if(!(EL1.Fmax > 0)) return null;
+  var Rd_el = Rult / EL1.Fmax;                      /* capacidade elástica */
+  var Rd_el_corte = FvRd / EL1.Fmax;
+  var Rd_el_cont  = FcRd / EL1.Fmax;
+  /* Na varredura de mínimos o CIR só é resolvido quando é o método adotado:
+     fora disso ele serve só para a linha de comparação do memorial, e pagar
+     o Newton em cada passo da varredura levava a busca a nove segundos. */
+  var CIR = (RAPIDO && metodo !== "CIR") ? null : excCIR(B, teta, AX, AY, Rult, RAPIDO);
+  /* O CIR é solução de limite: nunca pode dar menos que o elástico com o
+     mesmo Rult. Se der, o Newton caiu num ponto que não é o centro — o
+     resultado é descartado e a calculadora fica só com o elástico. */
+  if(CIR && CIR.Pn < Rd_el * (1 - 1e-9)) CIR = null;
+  var Rd_cir = CIR ? CIR.Pn : null;
+  var usaCIR = (metodo === "CIR") && CIR;
+  var Rd_grupo = usaCIR ? Rd_cir : Rd_el;
+
+  /* esforços no parafuso crítico para a carga declarada (sempre pelo elástico,
+     que é o que dá um vetor por parafuso; o CIR dá a carga última do grupo) */
+  var ELs = excElastico(B, Psd, teta, AX, AY);
+
+  /* ===================== 5. CHAPA — SEÇÃO LÍQUIDA SOB V, N E M =====================
+     A seção crítica não é sempre a mesma coluna de furos. Na coluna mais
+     próxima da carga o esforço ainda é inteiro mas o braço é mínimo; indo
+     para dentro do grupo o braço cresce e o esforço cai, porque os furos já
+     passados transferiram a sua parte. Com o grupo curto governa a primeira;
+     com o grupo longo, uma intermediária. Por isso aqui se VARRE as colunas
+     em vez de escolher uma por regra fixa — escolher por regra foi o que, com
+     12 colunas, punha a seção crítica além do ponto de aplicação da carga.
+     A fração transferida é tomada uniforme, que é aproximação declarada.   */
+  var Ag = By * T;
+  var An = (By - nLin * dd) * T;
+  var Ig = T * By * By * By / 12, iH;
+  var In = Ig;
+  for(iH = 0; iH < nLin; iH++){
+    var yh = (iH - (nLin - 1) / 2) * PY;
+    In -= T * dd * (dd * dd / 12 + yh * yh);
+  }
+  if(In < 0) In = 0;
+  var Wg = (By > 0) ? (Ig / (By / 2)) : 0;
+  var Wn = (By > 0) ? (In / (By / 2)) : 0;
+  var sigGRd = fy / GA1, sigNRd = fu / GA2;
+  var tauGRd = 0.60 * fy / GA1, tauNRd = 0.60 * fu / GA2;
+
+  var V1u = Math.abs(Math.cos(teta)), N1u = Math.abs(Math.sin(teta));
+  /* colunas ordenadas pela distância ATÉ A CARGA, não pelo sinal de x: com o
+     ponto de aplicação dentro do grupo, ordenar por sinal punha a seção
+     crítica do lado errado e inventava um braço que não existe.           */
+  var XCOL = [], iS;
+  for(iS = 0; iS < nCol; iS++) XCOL.push((iS - (nCol - 1) / 2) * PX);
+  XCOL.sort(function(p, q){ return Math.abs(AX - p) - Math.abs(AX - q); });
+  var SECS = [], Rd_chapa = Infinity, secGov = null;
+  for(iS = 0; iS < nCol; iS++){
+    var xi = XCOL[iS];
+    var fr = (nCol - iS) / nCol;                    /* fração ainda na chapa */
+    var bi = Math.abs(AX - xi);
+    var v1 = V1u * fr, n1 = N1u * fr, m1 = v1 * bi;
+    var s1g = (Ag > 0 && Wg > 0) ? (n1 / Ag + m1 / Wg) : Infinity;
+    var s1n = (An > 0 && Wn > 0) ? (n1 / An + m1 / Wn) : Infinity;
+    var t1g = (Ag > 0) ? (v1 / Ag) : Infinity, t1n = (An > 0) ? (v1 / An) : Infinity;
+    var capS = Math.min((s1g > 0) ? sigGRd / s1g : Infinity, (s1n > 0) ? sigNRd / s1n : Infinity,
+                        (t1g > 0) ? tauGRd / t1g : Infinity, (t1n > 0) ? tauNRd / t1n : Infinity);
+    var sc = {i:iS, x:xi, frac:fr, brac:bi, cap:capS};
+    SECS.push(sc);
+    if(capS < Rd_chapa){ Rd_chapa = capS; secGov = sc; }
+  }
+  if(!secGov) return null;
+  var xSec = secGov.x, brac = secGov.brac;
+  var Vv = Psd * V1u * secGov.frac;                 /* cortante na seção crítica */
+  var Nn = Psd * Math.sin(teta) * secGov.frac;      /* normal na seção crítica */
+  var Mm = Vv * brac;                               /* momento na seção, kN·cm */
+  var sigG = (Ag > 0 && Wg > 0) ? (Math.abs(Nn) / Ag + Mm / Wg) : Infinity;
+  var sigN = (An > 0 && Wn > 0) ? (Math.abs(Nn) / An + Mm / Wn) : Infinity;
+  var tauG = (Ag > 0) ? (Vv / Ag) : Infinity;
+  var tauN = (An > 0) ? (Vv / An) : Infinity;
+
+  /* ===================== 6. CISALHAMENTO DE BLOCO (6.5.6) =====================
+     Avaliado para a componente VERTICAL, que é a que arranca o bloco para a
+     borda inferior. Dois caminhos: em U, com dois planos cisalhados pelas
+     colunas extremas, e em L, com um plano só e tração até a borda lateral. */
+  var Cts = 1.0;
+  function blocoRd(Agv, Anv, Ant){
+    if(!(Agv > 0) || !(Anv > 0) || Ant < 0) return null;
+    var r1 = (0.60 * fu * Anv + Cts * fu * Ant) / GA2;
+    var r2 = (0.60 * fy * Agv + Cts * fu * Ant) / GA2;
+    return Math.min(r1, r2);
+  }
+  var Lv = (nLin - 1) * PY + EBY;                   /* da linha de topo à borda */
+  var BLOCOS = [];
+  if(nCol > 1){
+    var AgvU = 2 * Lv * T;
+    var AnvU = 2 * (Lv - (nLin - 0.5) * dh) * T;
+    var AntU = ((nCol - 1) * PX - (nCol - 1) * dh) * T;
+    var rU = blocoRd(AgvU, AnvU, AntU);
+    if(rU !== null) BLOCOS.push({t:"em U — dois planos cisalhados pelas colunas extremas",
+                                 Agv:AgvU, Anv:AnvU, Ant:AntU, Rd:rU});
+  }
+  var AgvL = Lv * T;
+  var AnvL = (Lv - (nLin - 0.5) * dh) * T;
+  var AntL = (EBX - 0.5 * dh) * T;
+  var rL = blocoRd(AgvL, AnvL, AntL);
+  if(rL !== null) BLOCOS.push({t:"em L — um plano cisalhado e tração até a borda lateral",
+                               Agv:AgvL, Anv:AnvL, Ant:AntL, Rd:rL});
+  var blocoMin = null;
+  for(var iB = 0; iB < BLOCOS.length; iB++)
+    if(!blocoMin || BLOCOS[iB].Rd < blocoMin.Rd) blocoMin = BLOCOS[iB];
+  /* o bloco resiste à componente vertical; a capacidade em P sai dividindo */
+  var cosT = Math.abs(Math.cos(teta));
+  var Rd_bloco = (blocoMin && cosT > 1e-6) ? (blocoMin.Rd / cosT) : null;
+
+  /* ===================== 7. RESISTÊNCIA DA LIGAÇÃO ===================== */
+  /* No elástico o corte e a pressão de contato são dois tetos separados, e é
+     assim que o exercício de referência apresenta. No CIR os dois já entraram
+     juntos pelo Rult da curva, então aparece uma linha só.                  */
+  var CAND = usaCIR
+    ? [{t:"parafusos pelo CIR  (corte e contato já no Rult)", v:Rd_grupo}]
+    : [{t:"parafusos — cisalhamento", v:Rd_el_corte},
+       {t:"parafusos — pressão de contato e rasgamento", v:Rd_el_cont}];
+  CAND.push({t:"chapa: seção bruta e líquida sob V, N e M", v:Rd_chapa});
+  if(Rd_bloco !== null) CAND.push({t:"cisalhamento de bloco na chapa", v:Rd_bloco});
+  var Rd = Infinity, gov = "—";
+  for(var iC = 0; iC < CAND.length; iC++)
+    if(isFinite(CAND[iC].v) && CAND[iC].v < Rd){ Rd = CAND[iC].v; gov = CAND[iC].t; }
+  if(!isFinite(Rd)) return null;
+
+  /* ===================== 8. DISPOSIÇÕES CONSTRUTIVAS ===================== */
+  var espMin = 3 * DIA.mm;
+  var okPX = (nCol < 2) || (px >= espMin - 0.01);
+  var okPY = (nLin < 2) || (py >= espMin - 0.01);
+  var eMinB = (DIA.mm <= 12.7) ? 19 : (DIA.mm <= 15.875 ? 22 : (DIA.mm <= 19.05 ? 26 :
+              (DIA.mm <= 22.225 ? 28 : (DIA.mm <= 25.4 ? 34 : (DIA.mm <= 28.575 ? 38 : 1.25 * DIA.mm)))));
+  var okEBX = (ebx >= eMinB - 0.01), okEBY = (eby >= eMinB - 0.01);
+  var pMax = Math.min(24 * tCh, 300);
+  var okPMax = ((nCol < 2) || (px <= pMax + 0.01)) && ((nLin < 2) || (py <= pMax + 0.01));
+  var eMax = Math.min(12 * tCh, 150);
+  var okEMax = (ebx <= eMax + 0.01) && (eby <= eMax + 0.01);
+  var okDisp = okPX && okPY && okEBX && okEBY && okPMax && okEMax;
+
+  /* ===================== 9. VERIFICAÇÃO ===================== */
+  var temCarga = (Psd > 0);
+  var rG = (Rd > 0) ? (Psd / Rd) : 0;
+  var okGeral = !temCarga || (rG <= 1.0);
+  var MIN = (!RAPIDO && temCarga && !okGeral && typeof excMinimos === "function")
+            ? excMinimos({exNCol:nCol, exNLin:nLin, exPx:px, exPy:py, exEbx:ebx, exEby:eby,
+                          exEspec:espV, exDiam:diaV, exFub:fubIn, exRosca:roscaV, exPlanos:planos,
+                          exT:tCh, exFy:fy, exFu:fu, exDefLim:defLim, exMetodo:metodo,
+                          exPsd:Psd, exTeta:tetaG, exEx:exc, exEy:eyc}) : null;
+
+  if(RAPIDO) return {Rd:Rd, gov:gov, okGeral:okGeral, rG:rG,
+                     Rd_el:Rd_el, Rd_cir:Rd_cir, Rd_chapa:Rd_chapa, Rd_bloco:Rd_bloco};
+
+  /* ===================== 10. MEMORIAL ===================== */
+  function vt(x, d){
+    if(x === null || x === undefined || !isFinite(x)) return "—";
+    var t2 = x.toFixed(d === undefined ? 2 : d), pt = t2.split("."), ii = pt[0], sg = "";
+    if(ii.charAt(0) === "-"){ sg = "-"; ii = ii.slice(1); }
+    ii = ii.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    return sg + ii + (pt[1] ? ("," + pt[1]) : "");
+  }
+  function st(ok){ return ok ? "APROVADO" : "REPROVADO"; }
+
+  var MEM = [
+    ["1", "Arranjo", nCol + " colunas × " + nLin + " linhas",
+     nb + " parafusos " + DIA.t + " " + ESP.t.replace(/ — .*/, ""),
+     "px = " + vt(px, 1) + " mm   ·   py = " + vt(py, 1) + " mm", "—"],
+    ["2", "Carga e excentricidade", "P = " + vt(Psd, 1) + " kN a " + vt(tetaG, 1) + "° da vertical",
+     "aplicada em (" + vt(exc, 1) + " ; " + vt(eyc, 1) + ") mm do CG",
+     "torçor T = " + vt(Math.abs(ELs.T), 1) + " kN·cm " + ((ELs.T < 0) ? "(horário)" : "(anti-horário)"), "—"],
+    ["3", "Inércia polar do grupo", "Σxi² = " + vt(EL1.Sx2, 2) + " cm²   ·   Σyi² = " + vt(EL1.Sy2, 2) + " cm²",
+     "Σri² = " + vt(EL1.Sr2, 2) + " cm²", "base do método elástico", "—"],
+    ["4", "Resistência de um parafuso", "Fv,Rd = " + vt(FvRd, 2) + " kN   (" + vt(coefV, 2) + "·Ab·fub/γa2 × " + planos + " plano" + (planos > 1 ? "s" : "") + ")",
+     "Fc,Rd = " + vt(FcRd, 2) + " kN   (" + FcQuem + ")",
+     "governa " + ((FvRd <= FcRd) ? "o corte" : "a chapa") + "  →  Rult = " + vt(Rult, 2) + " kN", "—"],
+    ["5", "ℓf adotado", "menor entre " + LFS.length + " candidatos: " + lfQuem,
+     "ℓf = " + vt(lf * 10, 2) + " mm", "item 6.3.3.3, medido da borda do furo", "—"],
+    ["6", "Capacidade pelo método ELÁSTICO", "parafuso crítico em (" + vt(EL1.pior.x * 10, 0) + " ; " + vt(EL1.pior.y * 10, 0) + ") mm",
+     vt(Rd_el, 2) + " kN", "Rult / F(P=1) — linear em P", "—"],
+    ["7", "Capacidade pelo CIR", CIR ? ("centro em (" + vt(CIR.Ox * 10, 1) + " ; " + vt(CIR.Oy * 10, 1) + ") mm do CG") : "não convergiu",
+     CIR ? (vt(Rd_cir, 2) + " kN") : "—",
+     CIR ? ("C = Pn/Rult = " + vt(CIR.C, 3) + "   ·   " + vt((Rd_cir / Rd_el - 1) * 100, 1) + " % sobre o elástico") : "usar o elástico", "—"],
+    ["8", "Chapa na seção líquida", "coluna " + (secGov.i + 1) + " de " + nCol + ": V = " + vt(Vv, 1) + " · N = " + vt(Nn, 1) + " kN · M = " + vt(Mm, 1) + " kN·cm",
+     "capacidade " + vt(Rd_chapa, 2) + " kN",
+     "σ ≤ fy/γa1 e fu/γa2 · τ ≤ 0,60·fy/γa1 e 0,60·fu/γa2", "—"],
+    ["9", "Cisalhamento de bloco", blocoMin ? blocoMin.t : "não aplicável",
+     blocoMin ? (vt(blocoMin.Rd, 2) + " kN na vertical  →  " + vt(Rd_bloco, 2) + " kN em P") : "—",
+     "item 6.5.6, Cts = 1,0", "—"],
+    ["10", "RESISTÊNCIA DA LIGAÇÃO", "governa: " + gov, vt(Rd, 2) + " kN",
+     temCarga ? ("Psd = " + vt(Psd, 1) + " kN  →  " + vt(rG, 3)) : "sem carga declarada",
+     temCarga ? st(okGeral) : "—"]
+  ];
+  var nR = 0, nV2 = 0, iM;
+  for(iM = 0; iM < MEM.length; iM++){
+    if(MEM[iM][5] === "REPROVADO") nR++;
+    if(MEM[iM][5] === "VERIFICAR") nV2++;
+  }
+  if(!okDisp){ MEM.push(["11", "Disposições construtivas", "ver seção 4 do relatório",
+                         "espaçamento mínimo " + vt(espMin, 1) + " mm · borda " + vt(eMinB, 1) + " mm",
+                         "itens 6.3.9 a 6.3.12 e Tabela 16", "VERIFICAR"]); nV2++; }
+
+  var OUT = [
+    {sec:"1 — O GRUPO E A CARGA"},
+    {k:"Arranjo", v:nCol + " colunas × " + nLin + " linhas = " + nb + " parafusos " + DIA.t +
+       " " + ESP.t.replace(/ — .*/, "") + (planos > 1 ? ("   ·   " + planos + " planos de corte") : "")},
+    {k:"Espaçamentos", v:"px = " + vt(px, 1) + " mm   ·   py = " + vt(py, 1) + " mm   ·   bordas " +
+       vt(ebx, 1) + " / " + vt(eby, 1) + " mm   ·   chapa " + vt(Bx * 10, 1) + " × " + vt(By * 10, 1) + " × " + vt(tCh, 1) + " mm"},
+    {k:"Carga", v:"P = " + vt(Psd, 1) + " kN a " + vt(tetaG, 1) + "° da vertical, aplicada em (" +
+       vt(exc, 1) + " ; " + vt(eyc, 1) + ") mm do CG   →   T = " + vt(Math.abs(ELs.T), 1) + " kN·cm " + ((ELs.T < 0) ? "no sentido horário" : "no sentido anti-horário")},
+    {k:"Inércia polar", v:"Σxi² = " + vt(EL1.Sx2, 2) + "   ·   Σyi² = " + vt(EL1.Sy2, 2) +
+       "   ·   Σri² = " + vt(EL1.Sr2, 2) + " cm²"},
+
+    {sec:"2 — RESISTÊNCIA DE UM PARAFUSO"},
+    {k:"Corte", v:"Fv,Rd = " + vt(coefV, 2) + "·" + vt(Ab, 3) + "·" + vt(fub, 1) + "/1,35 × " + planos +
+       " = " + vt(FvRd, 2) + " kN"},
+    {k:"Pressão de contato e rasgamento", v:"rasgamento " + vt(c1, 1) + "·ℓf·t·fu/γa2 = " + vt(FcRasg, 2) +
+       " kN   ·   esmagamento " + vt(c2, 1) + "·db·t·fu/γa2 = " + vt(FcEsm, 2) + " kN   →   " + vt(FcRd, 2) + " kN"},
+    {k:"ℓf adotado", v:vt(lf * 10, 2) + " mm — o menor dos candidatos (" + lfQuem + "). " +
+       "Num grupo excêntrico a direção da força muda de parafuso para parafuso, e amarrar o ℓf a ela daria valor maior; aqui não se aposta nisso."},
+    {k:"Rult do parafuso", v:vt(Rult, 2) + " kN — o menor entre corte e chapa. É este valor que entra na curva do CIR, não o Fv,Rd puro."},
+
+    {sec:"3 — OS DOIS MÉTODOS"},
+    {k:"ELÁSTICO — parafuso crítico", v:"em (" + vt(EL1.pior.x * 10, 0) + " ; " + vt(EL1.pior.y * 10, 0) +
+       ") mm do CG" + (temCarga ? ("   ·   com P = " + vt(Psd, 1) + " kN:  Fx = " + vt(Math.abs(ELs.pior.fx), 2) +
+       "   Fy = " + vt(Math.abs(ELs.pior.fy), 2) + "   resultante " + vt(ELs.pior.F, 2) + " kN") : "")},
+    {k:"ELÁSTICO — capacidade", v:vt(Rd_el, 2) + " kN" +
+       "   (corte " + vt(Rd_el_corte, 2) + "   ·   contato " + vt(Rd_el_cont, 2) + " kN)"},
+    {k:"CIR — centro instantâneo", v:CIR ? ("em (" + vt(CIR.Ox * 10, 1) + " ; " + vt(CIR.Oy * 10, 1) +
+       ") mm do CG   ·   C = " + vt(CIR.C, 3)) : "não convergiu nesta geometria — adotar o elástico", hi:!CIR},
+    {k:"CIR — capacidade", v:CIR ? (vt(Rd_cir, 2) + " kN   ·   " + vt((Rd_cir / Rd_el - 1) * 100, 1) +
+       " % acima do elástico") : "—"},
+    {k:"Método adotado", v:(usaCIR ? "CIR — centro instantâneo de rotação" : "ELÁSTICO — superposição vetorial") +
+       "   →   " + vt(Rd_grupo, 2) + " kN nos parafusos"},
+
+    {sec:"4 — A CHAPA"},
+    {k:"Seção crítica", v:"vertical pela coluna de furos a " + vt(Math.abs(xSec) * 10, 1) +
+       " mm do CG (a " + (secGov.i + 1) + "ª contada a partir da carga), braço " + vt(brac * 10, 1) +
+       " mm até a linha de ação, com " + vt(secGov.frac * 100, 0) + " % do esforço ainda na chapa. " +
+       "Varridas as " + nCol + " colunas; esta é a que dá a menor capacidade."},
+    {k:"Propriedades", v:"Ag = " + vt(Ag, 2) + " cm²   ·   An = " + vt(An, 2) + " cm²   ·   Wg = " +
+       vt(Wg, 2) + " cm³   ·   Wn = " + vt(Wn, 2) + " cm³"},
+    {k:"Tensões com a carga declarada", v:temCarga ?
+       ("σ bruta " + vt(sigG, 2) + " / " + vt(sigGRd, 2) + "   ·   σ líquida " + vt(sigN, 2) + " / " + vt(sigNRd, 2) +
+        "   ·   τ bruta " + vt(tauG, 2) + " / " + vt(tauGRd, 2) + "   ·   τ líquida " + vt(tauN, 2) + " / " + vt(tauNRd, 2) + " kN/cm²")
+       : "informe P para ver as tensões"},
+    {k:"Capacidade da chapa", v:vt(Rd_chapa, 2) + " kN"},
+    {k:"Cisalhamento de bloco", v:blocoMin ? (blocoMin.t + "   ·   Agv = " + vt(blocoMin.Agv, 2) +
+       "   Anv = " + vt(blocoMin.Anv, 2) + "   Ant = " + vt(blocoMin.Ant, 2) + " cm²   →   " +
+       vt(blocoMin.Rd, 2) + " kN na vertical = " + vt(Rd_bloco, 2) + " kN em P") : "não aplicável nesta geometria"},
+    {k:"Disposições construtivas", v:"espaçamento mínimo " + vt(espMin, 1) + " mm: px " + (okPX ? "✓" : "⚠") +
+       "  py " + (okPY ? "✓" : "⚠") + "   ·   borda mínima " + vt(eMinB, 1) + " mm (Tabela 16): x " +
+       (okEBX ? "✓" : "⚠") + "  y " + (okEBY ? "✓" : "⚠") + "   ·   máximas " + vt(pMax, 0) + " / " +
+       vt(eMax, 0) + " mm: " + ((okPMax && okEMax) ? "✓" : "⚠"), hi:!okDisp},
+
+    {sec:"5 — RESISTÊNCIA DA LIGAÇÃO"}
+  ];
+  for(iC = 0; iC < CAND.length; iC++)
+    OUT.push({k:CAND[iC].t, v:vt(CAND[iC].v, 2) + " kN" + ((CAND[iC].t === gov) ? "   ◄ GOVERNA" : "")});
+  OUT.push({k:"Rd DA LIGAÇÃO", v:vt(Rd, 2) + " kN   —   governa " + gov, hi:false});
+
+  OUT = OUT.concat(temCarga ? [
+    {sec:"6 — VERIFICAÇÃO"},
+    {k:"Psd / Rd", v:vt(Psd, 1) + " / " + vt(Rd, 2) + " = " + vt(rG, 3) + (okGeral ? "   ✓" : "   ⚠ EXCEDE"), hi:!okGeral},
+    {k:"VEREDITO", v:okGeral ? "Ligação APROVADA para a carga declarada." :
+       "Ligação REPROVADA — ver a configuração mínima abaixo.", hi:!okGeral}
+  ] : [
+    {sec:"6 — VERIFICAÇÃO"},
+    {k:"Sem carga declarada", v:"Informe P para a verificação e, se reprovar, para a configuração mínima campo a campo."}
+  ]);
+
+  OUT = OUT.concat(MIN ? [{sec:"7 — CONFIGURAÇÃO MÍNIMA PARA APROVAR"},
+    {k:"⚠ A ligação não passa", v:"A lista abaixo mostra, campo a campo, o MENOR valor que faz a ligação passar mantendo o resto como está. Cada linha é uma alternativa isolada, não uma receita a somar.", hi:true}
+  ] : []).concat(MIN ? MIN.map(function(m){
+      var txt;
+      if(m.min) txt = "atual " + m.atual + "   →   BASTA " + m.min + "   ·   " + m.obs;
+      else if(m.neutro) txt = "atual " + m.atual + "   →   NÃO ADIANTA MEXER AQUI: o gargalo não depende deste campo.";
+      else if(m.piora) txt = "atual " + m.atual + "   →   AUMENTAR PIORA nesta geometria.";
+      else txt = "atual " + m.atual + "   →   não basta sozinho" + (m.obs ? ("   ·   " + m.obs) : "");
+      return {k:(m.min ? "✓ " : (m.piora ? "⚠ " : (m.neutro ? "– " : "○ "))) + m.campo, v:txt, hi:!!m.min};
+  }) : []).concat([
+    {sec:"8 — O QUE ESTA CALCULADORA NÃO RESOLVE"},
+    {k:"Limitações declaradas", v:"O ℓf da pressão de contato é o menor dos candidatos, não o medido na direção da resultante de cada parafuso — conservador. O cisalhamento de bloco é avaliado para a componente VERTICAL com dois caminhos; carga muito inclinada pede conferência do caminho à mão. Cts = 1,0. Não são verificados: a solda ou os parafusos do outro lado da ligação, a flambagem lateral da chapa, o enrijecimento da alma do apoio (item 5.7) e fadiga.", hi:true},
+    {k:"Sobre o CIR", v:"A curva R = Rult·(1 − e^(−10Δ))^0,55 e o Δmáx = 0,34 pol são experimentais, calibrados para parafusos de alta resistência em furo padrão. Fora desse domínio — parafuso comum, furo alargado, chapa muito fina — o elástico é a escolha honesta. O CIR também não cobre ligação por atrito, onde não há plastificação a redistribuir."},
+    {k:"Protensão inicial", v:"Pelo item 6.3.1, ligação sujeita a inversão de esforços, vibração ou fadiga exige protensão inicial. Bracket de ponte rolante ou de equipamento vibratório cai nessa situação."}
+  ]);
+
+  OUT.geo = {tipo:"excentrica", e0ef:e0ef, semExc:semExc,
+    nCol:nCol, nLin:nLin, nb:nb, px:px, py:py, ebx:ebx, eby:eby,
+    PX:PX, PY:PY, EBX:EBX, EBY:EBY, Bx:Bx, By:By, T:T, tCh:tCh,
+    espec:espV, especT:ESP.t, diam:diaV, diamT:DIA.t, dbmm:DIA.mm, db:db, dh:dh, dd:dd,
+    fub:fub, coefV:coefV, planos:planos, fy:fy, fu:fu,
+    B:B, AX:AX, AY:AY, exc:exc, eyc:eyc, teta:teta, tetaG:tetaG, Psd:Psd,
+    EL1:EL1, ELs:ELs, CIR:CIR, metodo:metodo, usaCIR:usaCIR,
+    FvRd:FvRd, FcRd:FcRd, FcRasg:FcRasg, FcEsm:FcEsm, FcQuem:FcQuem, Rult:Rult, lf:lf, lfQuem:lfQuem,
+    Rd_el:Rd_el, Rd_el_corte:Rd_el_corte, Rd_el_cont:Rd_el_cont, Rd_cir:Rd_cir,
+    Rd_grupo:Rd_grupo, Rd_chapa:Rd_chapa, Rd_bloco:Rd_bloco, BLOCOS:BLOCOS, blocoMin:blocoMin,
+    xSec:xSec, brac:brac, secGov:secGov, SECS:SECS, Vv:Vv, Nn:Nn, Mm:Mm, Ag:Ag, An:An, Wg:Wg, Wn:Wn,
+    sigG:sigG, sigN:sigN, tauG:tauG, tauN:tauN, sigGRd:sigGRd, sigNRd:sigNRd, tauGRd:tauGRd, tauNRd:tauNRd,
+    Rd:Rd, gov:gov, CAND:CAND, rG:rG, okGeral:okGeral, temCarga:temCarga, okDisp:okDisp,
+    espMin:espMin, eMinB:eMinB, MIN:MIN, MEM:MEM, nRep:nR, nVer:nV2};
+  return OUT;
+}
+
+/* --------------------------------------------------------------------------
+   CONFIGURAÇÃO MÍNIMA PARA APROVAR — mesma lógica das duas anteriores: busca
+   por varredura, nunca por inversão de fórmula, porque aumentar o número de
+   parafusos aumenta também o braço do grupo e o efeito não é monotônico.
+   ------------------------------------------------------------------------ */
+function excMinimos(BASE){
+  var salvo = CALC_ERRO;
+  function calc(ov){
+    var p = {}, k;
+    for(k in BASE) p[k] = BASE[k];
+    for(k in ov) p[k] = ov[k];
+    p.__rapido = 1;
+    var r = null;
+    try{ r = excCalc(p); }catch(e){ r = null; }
+    return r;
+  }
+  function passa(r){ return !!(r && r.okGeral); }
+  function folga(r){ return r ? r.rG : -1; }
+  var R0 = calc({}), f0 = folga(R0);
+  var L = [];
+  function reg(campo, atual, min, obs, piora, neutro){
+    L.push({campo:campo, atual:atual, min:min, obs:obs || "", piora:!!piora, neutro:!!neutro});
+  }
+  function varre(campo, chave, lista, atualRot){
+    var i, r, melhor = 1e9, algum = false;
+    for(i = 0; i < lista.length; i++){
+      var ov = {}; ov[chave] = lista[i].v;
+      r = calc(ov);
+      if(!r) continue;
+      algum = true;
+      if(folga(r) < melhor) melhor = folga(r);
+      if(passa(r)){ reg(campo, atualRot, lista[i].t, "Psd/Rd cai para " + r.rG.toFixed(3).replace(".", ",")); return; }
+    }
+    if(!algum){ reg(campo, atualRot, null, "sem alternativa calculável"); return; }
+    reg(campo, atualRot, null, "", melhor > f0 + 1e-9, Math.abs(melhor - f0) <= 1e-9);
+  }
+  function varreN(campo, chave, de, ate, passo, unid, dec){
+    var v, r, n = 0, melhor = 1e9, algum = false;
+    for(v = de; v <= ate + 1e-9 && n < 400; v += passo, n++){
+      var ov = {}; ov[chave] = Math.round(v * 100) / 100;
+      r = calc(ov);
+      if(!r) continue;
+      algum = true;
+      if(folga(r) < melhor) melhor = folga(r);
+      if(passa(r)){ reg(campo, BASE[chave] + " " + unid, ov[chave].toFixed(dec) + " " + unid,
+          "Psd/Rd cai para " + r.rG.toFixed(3).replace(".", ",")); return; }
+    }
+    if(!algum){ reg(campo, BASE[chave] + " " + unid, null, "sem alternativa calculável"); return; }
+    reg(campo, BASE[chave] + " " + unid, null, "", melhor > f0 + 1e-9, Math.abs(melhor - f0) <= 1e-9);
+  }
+  var DI = pfDiam(BASE.exDiam), ESP = pfEspec(BASE.exEspec), i;
+
+  var l1 = []; for(i = BASE.exNCol + 1; i <= 12; i++) l1.push({v:i, t:i + " colunas"});
+  varre("COLUNAS de parafusos", "exNCol", l1, BASE.exNCol + " colunas");
+  var l2 = []; for(i = BASE.exNLin + 1; i <= 12; i++) l2.push({v:i, t:i + " linhas"});
+  varre("LINHAS de parafusos", "exNLin", l2, BASE.exNLin + " linhas");
+
+  var ld = []; for(i = 0; i < PF_DIAM.length; i++){
+    if(PF_DIAM[i].sis !== DI.sis) continue;
+    if(PF_DIAM[i].mm <= DI.mm + 1e-6) continue;
+    ld.push({v:PF_DIAM[i].v, t:PF_DIAM[i].t, mm:PF_DIAM[i].mm}); }
+  ld.sort(function(a, b){ return a.mm - b.mm; });
+  varre("DIÂMETRO do parafuso", "exDiam", ld, DI.t);
+
+  var le = []; for(i = 0; i < PF_ESPEC.length; i++){ var E = PF_ESPEC[i];
+    if(E.v === "OUTRO" || E.fub === null || E.sis !== DI.sis || E.fub <= ESP.fub + 1e-9) continue;
+    le.push({v:E.v, t:E.t.replace(/ — .*/, ""), fub:E.fub}); }
+  le.sort(function(a, b){ return a.fub - b.fub; });
+  varre("ESPECIFICAÇÃO do parafuso", "exEspec", le, ESP.t.replace(/ — .*/, ""));
+
+  if(BASE.exPlanos < 2) varre("PLANOS DE CORTE", "exPlanos",
+      [{v:2, t:"2 planos — corte duplo"}], BASE.exPlanos + " plano");
+
+  varreN("ESPAÇAMENTO px entre colunas", "exPx", BASE.exPx + 5, BASE.exPx * 3 + 50, 5, "mm", 0);
+  varreN("ESPAÇAMENTO py entre linhas", "exPy", BASE.exPy + 5, BASE.exPy * 3 + 50, 5, "mm", 0);
+  varreN("ESPESSURA da chapa", "exT", BASE.exT + 0.5, Math.min(80, BASE.exT * 4 + 20), 0.5, "mm", 1);
+  varreN("BORDA ebx", "exEbx", BASE.exEbx + 2, BASE.exEbx * 3 + 30, 2, "mm", 0);
+  varreN("BORDA eby", "exEby", BASE.exEby + 2, BASE.exEby * 3 + 30, 2, "mm", 0);
+  /* reduzir a excentricidade é quase sempre o caminho mais barato */
+  varreN("EXCENTRICIDADE ex", "exEx", Math.max(0, Math.abs(BASE.exEx) - 200),
+         Math.abs(BASE.exEx), 5, "mm", 0);
+
+  if(BASE.exRosca === "N" && !pfEspec(BASE.exEspec).comum){
+    var rX = calc({exRosca:"X"});
+    reg("POSIÇÃO DA ROSCA", "na rosca (0,45)", (passa(rX) ? "fora da rosca (0,56)" : null),
+        (rX ? ("Psd/Rd " + rX.rG.toFixed(3).replace(".", ",")) : ""), false, false);
+  }
+  if(BASE.exMetodo === "EL"){
+    var rC = calc({exMetodo:"CIR"});
+    reg("MÉTODO de cálculo", "elástico", (passa(rC) ? "CIR — centro instantâneo" : null),
+        (rC ? ("Psd/Rd " + rC.rG.toFixed(3).replace(".", ",") + " — sem mudar nada na peça") : ""), false, false);
+  }
+  CALC_ERRO = salvo;
+  return L;
+}
+
+/* --------------------------------------------------------------------------
+   CROQUI — o desenho precisa responder a três perguntas aqui:
+     (a) onde está o CG, onde a carga é aplicada e qual é a excentricidade
+         que gera o torçor — é a planta, com o parafuso crítico destacado e,
+         quando o método é o CIR, o centro instantâneo marcado fora do grupo;
+     (b) de onde sai a resultante no parafuso crítico — a decomposição em
+         parcela direta e parcela de torção, desenhada como vetores, que é a
+         única forma de a conta deixar de ser mágica;
+     (c) onde está a seção crítica da chapa e qual caminho de bloco governou.
+   ------------------------------------------------------------------------ */
+function excCroqui(G){
+  var W = 176, H = 158, D = Desenho(W, H);
+  var CT = [25, 55, 90], CQ = [200, 60, 40], CB = [30, 90, 170], CA = [120, 135, 155],
+      CV = [0, 130, 95], CM = [150, 60, 150];
+  var yTit = 11, yP0 = 17, yNota = 96, yTitD = 104, yD0 = 110, yFt1 = 146, yFt2 = 153;
+
+  /* ============ (a) PLANTA ============ */
+  D.txt(14, yTit, "PLANTA — o CG, a excentricidade e o parafuso crítico", {c:CT, fs:6.4, b:true});
+
+  /* bounding box em cm: chapa + ponto de aplicação + CIR */
+  var x0 = -G.Bx / 2, x1 = G.Bx / 2, y0 = -G.By / 2, y1 = G.By / 2;
+  /* o ponto de aplicação entra no enquadramento — menos quando a linha de
+     ação passa pelo CG: aí ele não significa nada e só encolhe a planta. */
+  if(!G.semExc){
+    x0 = Math.min(x0, G.AX); x1 = Math.max(x1, G.AX);
+    y0 = Math.min(y0, G.AY); y1 = Math.max(y1, G.AY);
+  }
+  /* Centro instantâneo no infinito (translação pura) não entra no
+     enquadramento: entrou uma vez e zerou a escala — a planta saiu em
+     branco e o resto do desenho foi parar fora da folha. */
+  var cirFin = !!(G.usaCIR && G.CIR && isFinite(G.CIR.Ox) && isFinite(G.CIR.Oy));
+  if(cirFin){
+    x0 = Math.min(x0, G.CIR.Ox); x1 = Math.max(x1, G.CIR.Ox);
+    y0 = Math.min(y0, G.CIR.Oy); y1 = Math.max(y1, G.CIR.Oy);
+  }
+  var mg = Math.max((x1 - x0), (y1 - y0)) * 0.10 + 0.5;
+  x0 -= mg; x1 += mg; y0 -= mg; y1 += mg;
+  var LARG = 96, ALT = 70;
+  var es = Math.min(LARG / Math.max(x1 - x0, 1e-6), ALT / Math.max(y1 - y0, 1e-6));
+  var oxP = 16 - x0 * es, oyP = yP0 + ALT / 2 + ((y0 + y1) / 2) * es;
+  function PX2(x){ return oxP + x * es; }
+  function PY2(y){ return oyP - y * es; }
+
+  /* chapa */
+  D.ret(PX2(-G.Bx / 2), PY2(G.By / 2), G.Bx * es, G.By * es,
+        {f:[234, 240, 248], c:[70, 92, 122], e:0.4});
+  /* seção crítica da chapa */
+  D.linha(PX2(G.xSec), PY2(G.By / 2) - 2, PX2(G.xSec), PY2(-G.By / 2) + 2, {c:CM, e:0.35, tr:0.8});
+  /* Grupo muito alongado comprime a planta e os rótulos internos se empilham.
+     Abaixo de 18 unidades de largura desenhada ficam só as marcas — o texto
+     correspondente já está no memorial. */
+  var plantaLarga = (G.Bx * es >= 18);
+  if(plantaLarga)
+    D.txt(Math.max(24, Math.min(W - 24, PX2(G.xSec))), yP0 + 1.5, "seção crítica",
+          {c:CM, fs:4.6, al:"center"});
+
+  /* furos */
+  var rp = Math.max(0.8, G.db * es / 2), i;
+  for(i = 0; i < G.B.length; i++)
+    D.circ(PX2(G.B[i].x), PY2(G.B[i].y), rp, {f:[255, 255, 255], c:[55, 72, 96], e:0.3});
+  /* parafuso crítico */
+  var pc = G.EL1.pior;
+  D.circ(PX2(pc.x), PY2(pc.y), rp + 1.1, {c:CQ, e:0.55});
+
+  /* CG */
+  D.linha(PX2(0) - 3, PY2(0), PX2(0) + 3, PY2(0), {c:CB, e:0.35});
+  D.linha(PX2(0), PY2(0) - 3, PX2(0), PY2(0) + 3, {c:CB, e:0.35});
+  if(plantaLarga) D.txt(PX2(0) + 1.4, PY2(0) - 1.4, "CG", {c:CB, fs:5.0, b:true});
+
+  /* carga: seta chegando ao ponto de aplicação, na direção declarada */
+  var ux = Math.sin(G.teta), uy = -Math.cos(G.teta);
+  var Lseta = 14;
+  /* sem excentricidade efetiva a seta é levada para fora da chapa: desenhada
+     no ponto declarado ela atravessa os furos e o rótulo cai nas cotas. */
+  var xApl = G.semExc ? (PX2(G.Bx / 2) + 16) : PX2(G.AX);
+  var yApl = G.semExc ? PY2(0) : PY2(G.AY);
+  D.seta(xApl - ux * Lseta, yApl + uy * Lseta, xApl, yApl, {c:CQ, e:0.7});
+  var txtP = "P" + (G.Psd > 0 ? (" = " + G.Psd.toFixed(1).replace(".", ",") + " kN") : "") +
+        (Math.abs(G.tetaG) > 0.05 ? ("  a " + G.tetaG.toFixed(1).replace(".", ",") + "°") : "");
+  /* o rótulo da carga segue a cauda da seta, que com ey grande ou carga
+     apontando para cima sobe até o título da vista. Fica preso à faixa. */
+  var xRot = Math.max(16, Math.min(W - 6 - txtP.length * 2.1, xApl - ux * Lseta + 1.6));
+  var yRot = Math.max(yP0 + 9, Math.min(yNota - 5, yApl + uy * Lseta - 1.2));
+  D.txt(xRot, yRot, txtP, {c:CQ, fs:5.6, b:true});
+  /* linha de ação, tracejada, passando pelo ponto de aplicação */
+  D.linha(xApl - ux * 40, yApl + uy * 40, xApl + ux * 18, yApl - uy * 18, {c:CQ, e:0.2, tr:0.9});
+  D.circ(xApl, yApl, 0.8, {f:CQ, c:CQ, e:0.2});
+
+  /* excentricidade — a cota de ex vai ABAIXO da chapa, não ao lado do ponto
+     de aplicação: ali a metade esquerda cai dentro do retângulo da chapa e o
+     rótulo fica por cima do desenho. */
+  if(G.semExc)
+    D.txt(16, Math.min(PY2(-G.By / 2) + 14, yNota - 5),
+          "a linha de ação passa pelo CG: excentricidade efetiva nula, a ligação é de cortante direto",
+          {c:CQ, fs:5.0, b:true});
+  else if(Math.abs(G.exc) > 0.05)
+    D.cotaH(PX2(0), PX2(G.AX), Math.min(PY2(-G.By / 2) + 13, yNota - 6), "ex = " + G.exc.toFixed(0));
+  if(!G.semExc && Math.abs(G.eyc) > 0.05)
+    /* à direita da chapa E do ponto de aplicação: ao lado do ponto, o rótulo
+       cai sobre o CG quando ex é pequeno e sobre "seção crítica" quando a
+       carga está alta. */
+    D.cotaV(Math.max(PX2(G.AX), PX2(G.Bx / 2)) + 9, PY2(0), PY2(G.AY),
+            "ey = " + G.eyc.toFixed(0));
+
+  /* CIR */
+  if(cirFin){
+    var cx2 = PX2(G.CIR.Ox), cy2 = PY2(G.CIR.Oy);
+    D.circ(cx2, cy2, 1.6, {c:CV, e:0.5});
+    D.linha(cx2 - 3, cy2, cx2 + 3, cy2, {c:CV, e:0.4});
+    D.linha(cx2, cy2 - 3, cx2, cy2 + 3, {c:CV, e:0.4});
+    if(plantaLarga)
+      D.txt(cx2, (cy2 > PY2(-G.By / 2) - 7) ? (cy2 - 4.4) : (cy2 + 5.4), "CIR",
+            {c:CV, fs:5.2, al:"center", b:true});
+    D.linha(cx2, cy2, PX2(pc.x), PY2(pc.y), {c:CV, e:0.25, tr:0.85});
+  }
+
+  /* cotas do grupo */
+  var yc = PY2(-G.By / 2) + 6;
+  if(G.EBX * es >= ("e " + G.ebx.toFixed(0)).length * 2.0 + 2)
+    D.cotaH(PX2(-G.Bx / 2), PX2(-G.Bx / 2 + G.EBX), yc, "e " + G.ebx.toFixed(0));
+  /* O rótulo de uma cota ocupa largura; com vão estreito ele invade o vizinho.
+     O critério é o vão DESENHADO, não a contagem de vãos. */
+  function cabe(txt, vao){ return vao >= txt.length * 2.0 + 2; }
+  if(G.nCol > 1){
+    var rPx = "px " + G.px.toFixed(0);
+    if(G.nCol - 1 <= 3 && cabe(rPx, G.PX * es)){ for(i = 1; i < G.nCol; i++)
+        D.cotaH(PX2(G.B[0].x + (i - 1) * G.PX), PX2(G.B[0].x + i * G.PX), yc, rPx); }
+    else D.cotaH(PX2(-((G.nCol - 1) / 2) * G.PX), PX2(((G.nCol - 1) / 2) * G.PX), yc,
+                 (G.nCol - 1) + " × " + G.px.toFixed(0));
+  }
+  var xc = PX2(-G.Bx / 2) - 7;
+  if(G.nLin > 1){
+    var rPy = "py " + G.py.toFixed(0);
+    if(G.nLin - 1 <= 3 && cabe(rPy, G.PY * es)){ for(i = 1; i < G.nLin; i++)
+        D.cotaV(xc, PY2(-((G.nLin - 1) / 2) * G.PY + (i - 1) * G.PY),
+                    PY2(-((G.nLin - 1) / 2) * G.PY + i * G.PY), rPy); }
+    else D.cotaV(xc, PY2(-((G.nLin - 1) / 2) * G.PY), PY2(((G.nLin - 1) / 2) * G.PY),
+                 (G.nLin - 1) + " × " + G.py.toFixed(0));
+  }
+
+  D.txt(14, yNota, G.semExc ? ("Sem excentricidade efetiva: T = 0 e todos os parafusos recebem P/n = " +
+        ((G.nb > 0 && G.Psd > 0) ? (G.Psd / G.nb).toFixed(2).replace(".", ",") + " kN." : "P/n.")) :
+        ("A excentricidade transporta a carga ao CG como força + torçor T = " +
+        Math.abs(G.ELs.T).toFixed(0).replace(".", ",") + " kN·cm " +
+        ((G.ELs.T < 0) ? "(horário)" : "(anti-horário)") +
+        ". O parafuso em destaque é o que recebe a maior resultante."),
+        {c:[90, 105, 125], fs:5.0});
+
+  /* ============ (b) DECOMPOSIÇÃO NO PARAFUSO CRÍTICO ============ */
+  D.txt(14, yTitD, "DE ONDE SAI A RESULTANTE — no parafuso crítico", {c:CT, fs:6.4, b:true});
+  var base = (G.temCarga ? G.ELs.pior : G.EL1.pior);
+  /* O diagrama é posicionado pelo PRÓPRIO envelope dos três vetores: a
+     direção da resultante muda com o ângulo da carga e com a geometria, e
+     ancorar por um ponto fixo jogava a seta (e o rótulo) por cima do rodapé
+     ou da coluna de números. Com o envelope, o desenho sempre cabe na faixa
+     e os rótulos vão para uma legenda de posição fixa, não para a ponta. */
+  var pts = [[0, 0], [base.dx, -base.dy], [base.dx + base.tx, -(base.dy + base.ty)]];
+  var minX = 0, maxX = 0, minY = 0, maxY = 0, iv;
+  for(iv = 0; iv < pts.length; iv++){
+    if(pts[iv][0] < minX) minX = pts[iv][0];
+    if(pts[iv][0] > maxX) maxX = pts[iv][0];
+    if(pts[iv][1] < minY) minY = pts[iv][1];
+    if(pts[iv][1] > maxY) maxY = pts[iv][1];
+  }
+  var CXW = 34, CYH = 24;                                   /* caixa do diagrama */
+  var escF = Math.min(CXW / Math.max(maxX - minX, 1e-9), CYH / Math.max(maxY - minY, 1e-9));
+  if(!isFinite(escF) || escF <= 0) escF = 1;
+  var cxD = 20 - minX * escF, cyD = (yD0 + 2) - minY * escF;
+  function VX(u){ return cxD + u * escF; }
+  function VY(v){ return cyD + v * escF; }
+
+  D.circ(VX(0), VY(0), 1.5, {f:[255, 255, 255], c:CQ, e:0.5});
+  D.seta(VX(0), VY(0), VX(pts[1][0]), VY(pts[1][1]), {c:CB, e:0.5});
+  D.seta(VX(pts[1][0]), VY(pts[1][1]), VX(pts[2][0]), VY(pts[2][1]), {c:CM, e:0.5});
+  D.seta(VX(0), VY(0), VX(pts[2][0]), VY(pts[2][1]), {c:CQ, e:0.9});
+
+  /* legenda do diagrama — posição fixa, à direita da caixa */
+  var xL = 62, yL = yD0 + 3;
+  var fD = Math.sqrt(base.dx * base.dx + base.dy * base.dy);
+  var fT = Math.sqrt(base.tx * base.tx + base.ty * base.ty);
+  D.linha(xL, yL - 1.4, xL + 7, yL - 1.4, {c:CB, e:0.5});
+  D.txt(xL + 9, yL, "direta  P/n = " + fD.toFixed(2).replace(".", ",") + " kN", {c:CB, fs:5.0});
+  D.linha(xL, yL + 4.6, xL + 7, yL + 4.6, {c:CM, e:0.5});
+  D.txt(xL + 9, yL + 6, "torçor  T·r/Σr² = " + fT.toFixed(2).replace(".", ",") + " kN", {c:CM, fs:5.0});
+  D.linha(xL, yL + 10.6, xL + 7, yL + 10.6, {c:CQ, e:0.9});
+  D.txt(xL + 9, yL + 12, "resultante = " + base.F.toFixed(2).replace(".", ",") + " kN",
+        {c:CQ, fs:5.4, b:true});
+  D.txt(xL + 9, yL + 18, (G.temCarga ? ("com Psd = " + G.Psd.toFixed(1).replace(".", ",") + " kN")
+        : "por kN de carga aplicada"), {c:[140, 152, 168], fs:4.8});
+
+  /* números do lado direito */
+  var xT = 118, yT = yD0 - 5;
+  D.txt(xT, yT, "Fv,Rd = " + G.FvRd.toFixed(2).replace(".", ",") + " kN", {c:[90, 105, 125], fs:5.2});
+  D.txt(xT, yT + 5, "Fc,Rd = " + G.FcRd.toFixed(2).replace(".", ",") + " kN", {c:[90, 105, 125], fs:5.2});
+  D.txt(xT, yT + 9.6, "(" + G.FcQuem + ")", {c:[140, 152, 168], fs:4.7});
+  D.txt(xT, yT + 14.6, "Rult = " + G.Rult.toFixed(2).replace(".", ",") + " kN — entra no CIR",
+        {c:[90, 105, 125], fs:5.0});
+  D.txt(xT, yT + 20.6, "elástico  " + G.Rd_el.toFixed(1).replace(".", ",") + " kN",
+        {c:(G.usaCIR ? CA : CB), fs:5.6, b:!G.usaCIR});
+  D.txt(xT, yT + 25.8, "CIR       " + ((G.Rd_cir !== null && G.Rd_cir !== undefined) ?
+        (G.Rd_cir.toFixed(1).replace(".", ",") + " kN  (+" +
+         ((G.Rd_cir / G.Rd_el - 1) * 100).toFixed(1).replace(".", ",") + " %)") : "não convergiu"),
+        {c:(G.usaCIR ? CV : CA), fs:5.6, b:!!G.usaCIR});
+  D.txt(xT, yT + 31, "chapa     " + G.Rd_chapa.toFixed(1).replace(".", ",") + " kN", {c:[90, 105, 125], fs:5.2});
+  if(G.Rd_bloco !== null && G.Rd_bloco !== undefined)
+    D.txt(xT, yT + 36, "bloco     " + G.Rd_bloco.toFixed(1).replace(".", ",") + " kN" +
+          (G.blocoMin ? ("  (" + G.blocoMin.t.replace(/ —.*/, "") + ")") : ""), {c:[90, 105, 125], fs:5.2});
+
+  /* ============ RODAPÉ ============ */
+  D.txt(W / 2, yFt1, "método adotado: " + (G.usaCIR ? "CIR — centro instantâneo de rotação" :
+        "elástico — superposição vetorial") + "   ·   governa " + G.gov,
+        {c:[90, 105, 125], fs:5.6, al:"center"});
+  D.txt(W / 2, yFt2, "RESISTÊNCIA DA LIGAÇÃO = " + G.Rd.toFixed(1).replace(".", ",") + " kN" +
+        (G.temCarga ? ("   ·   Psd/Rd = " + G.rG.toFixed(3).replace(".", ",") +
+        (G.okGeral ? "   APROVADO" : "   REPROVADO")) : ""),
+        {c:CT, fs:7.2, al:"center", b:true});
+  return D;
+}
+
 const CALCS={
   fundacao:{
     titulo:"Fundação de eletrocentro — sapata, bloco sobre estacas e tubulão pelo pior apoio",
@@ -16410,6 +17298,64 @@ const CALCS={
     croqui:alavancaCroqui,
     calcular:alavancaCalc
   },
+  excentrica_corte:{
+    titulo:"Ligação excêntrica por corte — grupo de parafusos com carga fora do CG",
+    referencia:"Grupo de parafusos solicitado por força que não passa pelo centro de gravidade, conforme ABNT NBR 8800:2024 com o método do centro instantâneo de rotação do AISC Steel Construction Manual, parte 7. Método elástico por superposição vetorial: a carga é transportada ao CG como força mais torçor T = P·e, a parcela direta divide igualmente entre os parafusos e a parcela de torção vale Fi = T·ri/Σrj², perpendicular ao raio, com resultante por soma vetorial parafuso a parafuso. Método do centro instantâneo de rotação com a curva experimental de Crawford e Kulak R = Rult·(1 − e^(−10Δ))^0,55, deformação proporcional ao raio e Δmáx = 0,34 pol, resolvendo as três equações de equilíbrio para a posição do centro e a carga última; a resistência de um parafuso que entra na curva é a menor entre corte e pressão de contato, não o corte puro. Cisalhamento dos parafusos pelo item 6.3.3.2 com coeficiente 0,45 ou 0,56 conforme a posição da rosca e 0,45 sempre para parafuso comum, multiplicado pelo número de planos de corte. Pressão de contato e rasgamento pelo item 6.3.3.3, com ℓf tomado como o menor entre os candidatos de borda e de espaçamento nas duas direções e coeficientes 1,2 e 2,4 quando a deformação no furo é limitação de projeto ou 1,5 e 3,0 quando não é. Chapa verificada na seção líquida que passa pela coluna de furos mais próxima da carga, sob cortante, força normal e momento simultâneos, com escoamento da seção bruta sobre γa1 pelo item 5.2.2, ruptura da seção líquida sobre γa2 pelo item 5.2.3 e cisalhamento limitado a 0,60·fy/γa1 e 0,60·fu/γa2. Cisalhamento de bloco pelo item 6.5.6 para a componente vertical, testando o caminho em U com dois planos cisalhados e o caminho em L com tração até a borda lateral, adotando o menor, com Cts = 1,0. Disposições construtivas pelos itens 6.3.9 a 6.3.12 e Tabela 16. Coeficientes γa1 = 1,10 e γa2 = 1,35. Validada contra o exercício de ligação excêntrica por corte do material de referência, nos dois métodos.",
+    campos:[
+      {tipo:"head",label:"Arranjo dos parafusos"},
+      {id:"exNCol",label:"COLUNAS de parafusos  (direção x, horizontal)",unidade:"un",tipo:"number",valor:2,step:"1"},
+      {id:"exNLin",label:"LINHAS de parafusos  (direção y, vertical)",unidade:"un",tipo:"number",valor:3,step:"1"},
+      {id:"exPx",label:"px — espaçamento entre COLUNAS",unidade:"mm",tipo:"number",valor:60,step:"5"},
+      {id:"exPy",label:"py — espaçamento entre LINHAS",unidade:"mm",tipo:"number",valor:75,step:"5"},
+      {id:"exEbx",label:"e — da coluna extrema à BORDA da chapa, em x",unidade:"mm",tipo:"number",valor:40,step:"1"},
+      {id:"exEby",label:"e — da linha extrema à BORDA da chapa, em y",unidade:"mm",tipo:"number",valor:45,step:"1"},
+      {tipo:"head",label:"Carga e excentricidade — medidas a partir do CG do grupo"},
+      {id:"exPsd",label:"FORÇA solicitante Psd  (0 = só calcular a resistência)",unidade:"kN",tipo:"number",valor:130,step:"5"},
+      {id:"exTeta",label:"ÂNGULO da força com a VERTICAL  (0 = vertical para baixo, positivo para +x)",unidade:"°",tipo:"number",valor:0,step:"5"},
+      {id:"exEx",label:"ex — excentricidade HORIZONTAL do ponto de aplicação",unidade:"mm",tipo:"number",valor:140,step:"5"},
+      {id:"exEy",label:"ey — excentricidade VERTICAL do ponto de aplicação",unidade:"mm",tipo:"number",valor:0,step:"5"},
+      {tipo:"head",label:"Método de cálculo"},
+      {id:"exMetodo",label:"MÉTODO para o grupo de parafusos",tipo:"select",valor:"EL",opcoes:[
+        {v:"EL",t:"Elástico — superposição vetorial  (conservador)"},
+        {v:"CIR",t:"Centro instantâneo de rotação — AISC SCM parte 7"}]},
+      {tipo:"head",label:"Parafusos"},
+      {id:"exEspec",label:"ESPECIFICAÇÃO",tipo:"select",valor:"A325",opcoes:[
+        {v:"A307",t:"ASTM A307 — comum  (fub 415 MPa)"},
+        {v:"ISO46",t:"ISO 4016 classe 4.6 — comum  (fub 400 MPa)"},
+        {v:"A325",t:"ASTM F3125 A325 / F1852  (fub 830 MPa)"},
+        {v:"ISO88",t:"ISO 4016 classe 8.8  (fub 800 MPa)"},
+        {v:"A490",t:"ASTM F3125 A490 / F2280  (fub 1040 MPa)"},
+        {v:"ISO109",t:"ISO 4016 classe 10.9  (fub 1000 MPa)"},
+        {v:"OUTRO",t:"Outro — informar fub abaixo"}]},
+      {id:"exFub",label:"fub  (só quando a especificação for OUTRO)",unidade:"kN/cm²",tipo:"number",valor:0,step:"0.5"},
+      {id:"exDiam",label:"DIÂMETRO nominal db",tipo:"select",valor:"P0.750",opcoes:[
+        {v:"P0.250",t:"1/4 pol  (6,35 mm)"},{v:"P0.3125",t:"5/16 pol  (7,94 mm)"},
+        {v:"P0.375",t:"3/8 pol  (9,53 mm)"},{v:"P0.4375",t:"7/16 pol  (11,11 mm)"},
+        {v:"P0.500",t:"1/2 pol  (12,70 mm)"},{v:"P0.625",t:"5/8 pol  (15,88 mm)"},
+        {v:"P0.750",t:"3/4 pol  (19,05 mm)"},{v:"P0.875",t:"7/8 pol  (22,23 mm)"},
+        {v:"P1.000",t:"1 pol  (25,40 mm)"},{v:"P1.125",t:"1 1/8 pol  (28,58 mm)"},
+        {v:"P1.250",t:"1 1/4 pol  (31,75 mm)"},{v:"P1.375",t:"1 3/8 pol  (34,93 mm)"},
+        {v:"P1.500",t:"1 1/2 pol  (38,10 mm)"},{v:"P1.750",t:"1 3/4 pol  (44,45 mm)"},
+        {v:"P2.000",t:"2 pol  (50,80 mm)"},
+        {v:"M4",t:"M4"},{v:"M5",t:"M5"},{v:"M6",t:"M6"},{v:"M8",t:"M8"},{v:"M10",t:"M10"},
+        {v:"M12",t:"M12"},{v:"M14",t:"M14"},{v:"M16",t:"M16"},{v:"M18",t:"M18"},
+        {v:"M20",t:"M20"},{v:"M22",t:"M22"},{v:"M24",t:"M24"},{v:"M27",t:"M27"},
+        {v:"M30",t:"M30"},{v:"M33",t:"M33"},{v:"M36",t:"M36"}]},
+      {id:"exRosca",label:"POSIÇÃO DA ROSCA no plano de corte",tipo:"select",valor:"N",opcoes:[
+        {v:"N",t:"Na rosca — plano PASSA pela rosca  (coef. 0,45)"},
+        {v:"X",t:"Fora da rosca  (coef. 0,56)"}]},
+      {id:"exPlanos",label:"PLANOS DE CORTE por parafuso  (1 = simples, 2 = duplo)",unidade:"un",tipo:"number",valor:1,step:"1"},
+      {tipo:"head",label:"Chapa"},
+      {id:"exT",label:"ESPESSURA da chapa",unidade:"mm",tipo:"number",valor:9.5,step:"0.1"},
+      {id:"exFy",label:"fy do aço da chapa",unidade:"kN/cm²",tipo:"number",valor:25,step:"0.5"},
+      {id:"exFu",label:"fu do aço da chapa",unidade:"kN/cm²",tipo:"number",valor:40,step:"0.5"},
+      {id:"exDefLim",label:"A DEFORMAÇÃO no furo é limitação de projeto?",tipo:"select",valor:"SIM",opcoes:[
+        {v:"SIM",t:"Sim — coeficientes 1,2 e 2,4  (situação usual)"},
+        {v:"NAO",t:"Não — coeficientes 1,5 e 3,0"}]}
+    ],
+    croqui:excCroqui,
+    calcular:excCalc
+  },
 };
 
 /* Restaura todos os campos de uma calculadora aos valores padrão do registro CALCS */
@@ -20132,6 +21078,78 @@ function gerarRelatorio(){
       nt(XL,258,"Volume de câmaras pelo CICLO, não pela vazão instantanea. Tempo de filtração por Ruth, com a resistência específica da torta,",120,130,150,5.6);
       nt(XL,261.5,"que e grandeza de ENSAIO DE FOLHA. Sem esse ensaio, o ciclo, a área e o número de placas são estimativa.",120,130,150,5.6);
       nt(XL,265,"NR-12 (protecoes e intertravamento de abertura)  ·  NBR 6118 (fundacao)  ·  NBR 8800 (portico)  ·  NBR 10004 (classe da torta).",120,130,150,5.6);
+
+    } else if(G.tipo==="excentrica"){
+      if(G.MEM&&G.MEM.length){
+        doc.setFillColor(14,27,46); doc.rect(0,0,210,20,"F");
+        doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(11);
+        doc.text(san("MEMORIAL DE CÁLCULO CONSOLIDADO"),14,11);
+        doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(200,215,235);
+        doc.text(san((G.nRep===0?"Nenhuma verificação reprovada":G.nRep+" verificacao(oes) REPROVADA(S)")+
+          "   -   Rd "+G.Rd.toFixed(1)+" kN  ·  governa "+G.gov),14,16);
+        doc.autoTable({startY:24,theme:"grid",margin:{left:14,right:14},
+          head:[[san("N"),san("Verificacao"),san("Equação / base"),san("Resultado"),san("Criterio"),san("Status")]],
+          body:G.MEM.map(function(m){ return m.map(san); }),
+          styles:{fontSize:6.2,cellPadding:1.1,overflow:"linebreak",lineColor:[205,215,228],lineWidth:0.15},
+          headStyles:{fillColor:[14,27,46],textColor:[255,255,255],fontSize:6.4},
+          columnStyles:{0:{cellWidth:7,halign:"center"},1:{cellWidth:34},2:{cellWidth:40},3:{cellWidth:33},4:{cellWidth:38},5:{cellWidth:30,halign:"center",fontStyle:"bold"}},
+          didParseCell:function(d){
+            if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="REPROVADO"){ d.cell.styles.fillColor=[253,232,232]; d.cell.styles.textColor=[150,30,30]; }
+            else if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="VERIFICAR"){ d.cell.styles.fillColor=[255,248,225]; } }});
+        doc.addPage();
+        doc.setFillColor(14,27,46); doc.rect(0,0,W,20,"F");
+        try{ if(REPORT_LOGO&&REPORT_LOGO.complete) doc.addImage(REPORT_LOGO,"PNG",10,3,42,14); }catch(e){}
+        doc.setTextColor(244,247,250); doc.setFont("helvetica","bold"); doc.setFontSize(12);
+        doc.text(san("Croqui esquemático — "+CUR_EQ.modelo+(tagVal?"  (TAG: "+tagVal+")":"")),60,12);
+        doc.setFont("helvetica","normal");
+      }
+      var XLx=15, XRx=195;
+      function ntx(x,y,t,r,g2,b2,fs){ var f=fs||6.0; doc.setTextColor(r,g2,b2); doc.setFontSize(f);
+        var w2=doc.getTextWidth(san(t)); doc.text(san(t),Math.max(XLx,Math.min(XRx-w2,x)),y); }
+      function ntcx(x,y,t,r,g2,b2,fs){ var f=fs||6.0; doc.setTextColor(r,g2,b2); doc.setFontSize(f);
+        var w2=doc.getTextWidth(san(t)); doc.text(san(t),Math.max(XLx+w2/2,Math.min(XRx-w2/2,x)),y,{align:"center"}); }
+
+      ntcx(105,28,"LIGACAO EXCENTRICA POR CORTE  ·  "+G.nCol+" x "+G.nLin+" = "+G.nb+" parafusos "+
+          G.diamT+" "+G.especT.replace(/ — .*/,"")+"  ·  chapa "+G.tCh.toFixed(1).replace(".",",")+" mm",
+          20,60,100,9.0);
+      ntcx(105,33.5,"Rd "+G.Rd.toFixed(1).replace(".",",")+" kN  (governa "+G.gov+")"+
+          (G.temCarga?("   ·   Psd/Rd = "+G.rG.toFixed(3).replace(".",",")+"   ·   "+(G.okGeral?"APROVADO":"REPROVADO")):""),
+          (G.temCarga&&!G.okGeral)?170:20,(G.temCarga&&!G.okGeral)?40:110,(G.temCarga&&!G.okGeral)?40:80,8.0);
+      doc.setDrawColor(200,212,228); doc.setLineWidth(0.3); doc.line(XLx,37,XRx,37);
+
+      var DPx=excCroqui(G);
+      pdfDe(DPx,doc,XLx,41,(XRx-XLx)/DPx.w);
+
+      var yTx=41+DPx.h*((XRx-XLx)/DPx.w)+5;
+      var corpoX=[["Elastico — superposicao vetorial",
+                   G.Rd_el_corte.toFixed(2),G.Rd_el_cont.toFixed(2),G.Rd_el.toFixed(2),
+                   (G.metodo==="EL"?"ADOTADO":"")].map(san)];
+      corpoX.push((G.Rd_cir!==null&&G.Rd_cir!==undefined)
+        ? ["Centro instantaneo de rotacao","ja no Rult","ja no Rult",G.Rd_cir.toFixed(2),
+           (G.metodo==="CIR"?"ADOTADO":"+"+((G.Rd_cir/G.Rd_el-1)*100).toFixed(1)+" % sobre o elastico")].map(san)
+        : ["Centro instantaneo de rotacao","—","—","nao convergiu","elastico adotado"].map(san));
+      corpoX.push(["Chapa — secao bruta e liquida sob V, N e M","—","—",G.Rd_chapa.toFixed(2),
+                   "secao a "+Math.abs(G.xSec*10).toFixed(0)+" mm do CG, braco "+(G.brac*10).toFixed(0)+" mm"].map(san));
+      if(G.Rd_bloco!==null&&G.Rd_bloco!==undefined)
+        corpoX.push(["Cisalhamento de bloco na chapa","—","—",G.Rd_bloco.toFixed(2),
+                     san(G.blocoMin?G.blocoMin.t.replace(/ —.*/,""):"")].map(san));
+      doc.autoTable({startY:yTx,theme:"grid",margin:{left:XLx,right:15},
+        head:[[san("Verificacao"),san("corte (kN)"),san("contato (kN)"),san("Rd (kN)"),san("observacao")]],
+        body:corpoX,
+        styles:{fontSize:6.6,cellPadding:1.3,overflow:"linebreak",lineColor:[205,215,228],lineWidth:0.15},
+        headStyles:{fillColor:[20,60,100],textColor:[255,255,255],fontSize:6.7},
+        columnStyles:{0:{cellWidth:56},1:{cellWidth:22,halign:"right"},2:{cellWidth:24,halign:"right"},
+                      3:{cellWidth:20,halign:"right",fontStyle:"bold"},4:{cellWidth:58}},
+        didParseCell:function(d){
+          if(d.section==="body"&&/ADOTADO/.test(String(d.row.raw[4]))) d.cell.styles.fillColor=[232,241,250]; }});
+
+      var yRx=Math.min(252,((doc.lastAutoTable&&doc.lastAutoTable.finalY)?doc.lastAutoTable.finalY:yTx+20)+7);
+      doc.setDrawColor(200,212,228); doc.setLineWidth(0.3); doc.line(XLx,yRx,XRx,yRx);
+      ntx(XLx,yRx+4,"NBR 8800:2024 itens 6.3.3.2, 6.3.3.3, 5.2.2, 5.2.3 e 6.5.6, com o centro instantaneo de rotacao do AISC SCM parte 7.",120,130,150,5.4);
+      ntx(XLx,yRx+7.5,"Elastico: carga levada ao CG como forca + torcor T = P.e; parcela direta P/n e parcela de torcao Fi = T.ri/soma(rj2), somadas como vetores parafuso a parafuso.",120,130,150,5.4);
+      ntx(XLx,yRx+11,"CIR: curva experimental R = Rult.(1 - e^(-10.delta))^0,55 com delta_max = 0,34 pol. O Rult que entra na curva e o MENOR entre corte e pressao de contato, nao o corte puro.",120,130,150,5.4);
+      ntx(XLx,yRx+14.5,"O lf da pressao de contato e o menor dos candidatos de borda e espacamento, nao o medido na direcao da resultante de cada parafuso — conservador.",150,60,45,5.4);
+      ntx(XLx,yRx+18,"Fora do escopo: flexao do perfil suporte, solda da chapa, flambagem da chapa comprimida e ligacao com protensao inicial.",120,130,150,5.4);
 
     } else if(G.tipo==="alavanca"){
       if(G.MEM&&G.MEM.length){
