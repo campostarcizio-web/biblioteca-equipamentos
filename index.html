@@ -15,7 +15,7 @@
   body{margin:0;font-family:"Segoe UI",system-ui,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
   a{color:var(--teal-d)}
   header{position:sticky;top:0;z-index:40;overflow:visible;background:#0e1b2e;border-bottom:3px solid var(--gold);padding:7px 18px;display:flex;align-items:center;gap:18px}
-  .hsearch{margin-left:auto;display:flex;align-items:center;gap:8px;background:var(--navy2);border:1px solid var(--navy3);border-radius:8px;padding:0 11px;height:36px;min-width:230px;transition:.15s}
+  .hsearch{display:flex;align-items:center;gap:8px;background:var(--navy2);border:1px solid var(--navy3);border-radius:8px;padding:0 11px;height:36px;min-width:230px;transition:.15s}
   .hsearch:focus-within{border-color:var(--teal);box-shadow:0 0 0 3px rgba(30,155,196,.18)}
   .hsearch svg{width:15px;height:15px;color:#6f8aa3;flex:none}
   .hsearch input{background:none;border:none;outline:none;color:#eaf1f7;font-size:.82rem;width:100%;font-family:inherit}
@@ -29,6 +29,22 @@
   .langnote{margin:0 0 14px;padding:9px 12px;border-radius:8px;background:#eef4f8;border:1px solid #d7e6ef;
     color:#16789a;font-size:.78rem;display:none}
   body.en .langnote{display:block}
+  /* espacador: empurra busca, usuario, sair, bandeiras e versao para a
+     direita. Com margin-left:auto na busca, esconder o bloco do usuario
+     fazia a barra inteira saltar de lugar.                               */
+  .hgap{flex:1 1 auto;min-width:8px}
+  /* identificacao de quem esta usando */
+  .huser{text-align:right;line-height:1.3;flex:none;max-width:230px;min-width:0}
+  .huser .k{font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;color:#7f9bb3}
+  .huser .v{font-size:.8rem;color:#dbe7f2;font-weight:600;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis}
+  /* sair */
+  .hsair{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 13px;flex:none;cursor:pointer;
+    border-radius:8px;background:var(--navy2);border:1px solid var(--navy3);color:#bed2e4;
+    font:600 .78rem/1 inherit;transition:.15s}
+  .hsair:hover{background:rgba(30,155,196,.18);border-color:var(--teal);color:#eaf4fb}
+  .hsair svg{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-width:1.9;
+    stroke-linecap:round;stroke-linejoin:round}
   .hver{text-align:right;line-height:1.3;flex:none;padding-left:4px}
   .hver .k{font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;color:#7f9bb3}
   .hver .v{font-size:.8rem;color:var(--gold);font-weight:500}
@@ -43,6 +59,8 @@
   .brand .t1 .p{color:#f4f7fa}.brand .t1 .a{color:var(--teal)}
   .brand .t2{font-size:.62rem;letter-spacing:.26em;color:var(--gold);font-weight:600}
   .htag{display:none}
+  @media(max-width:1180px){ .hsair span{display:none} .hsair{padding:0 10px} .huser{max-width:150px} }
+  @media(max-width:860px){ .huser{display:none!important} }
   .layout{display:flex;align-items:flex-start;max-width:1400px;margin:0 auto}
   .overlay{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;z-index:30}
   .overlay.open{display:block}
@@ -471,6 +489,15 @@ body.travado{overflow:hidden}
       <div class="l1"><span class="p">Project</span><span class="a">ARK</span> <span class="e">Engenharia</span></div>
     </div>
   </div>
+  <span class="hgap"></span>
+  <div class="huser" id="huser" style="display:none">
+    <div class="k" id="huserK">Licenciado</div>
+    <div class="v" id="huserV">—</div>
+  </div>
+  <button class="hsair" id="hsair" type="button" title="Sair">
+    <svg viewBox="0 0 24 24"><path d="M15 4h3.2A1.8 1.8 0 0 1 20 5.8v12.4a1.8 1.8 0 0 1-1.8 1.8H15"/><path d="M10 8 6 12l4 4M6 12h9"/></svg>
+    <span id="hsairT">Sair</span>
+  </button>
   <div class="hsearch">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20 L16 16"/></svg>
     <input id="busca" type="search" placeholder="Buscar equipamento, grupo ou norma" autocomplete="off" />
@@ -805,10 +832,21 @@ window.PA_CONTATO = {
   }
 
   /* ============================ ABRIR O SITE ============================ */
+  /* Nome de quem está usando, no cabeçalho do site. Guardado na sessão
+     porque num recarregamento o portal sai cedo (sessão já aberta) e não
+     chega a conferir a licença de novo — sem isso o nome sumia. */
+  function registrarUsuario(nome,prop){
+    try{ sessionStorage.setItem("pa_nome",nome||""); sessionStorage.setItem("pa_prop",prop?"1":""); }catch(e){}
+    pintarCabecalho();
+  }
+  /* quem pinta é o app, que é quem sabe o idioma corrente da interface */
+  function pintarCabecalho(){ if(window.paPintarUsuario) window.paPintarUsuario(); }
+
   function abrir(){
     portal.style.display="none";
     document.body.classList.remove("travado");
     try{ sessionStorage.setItem("pa_ok","1"); }catch(e){}
+    pintarCabecalho();
   }
 
   /* ============================ AÇÕES DOS BOTÕES ============================ */
@@ -858,12 +896,13 @@ window.PA_CONTATO = {
       if(LIC&&diasAte(LIC.e)>=0){
         var chk=$p("pauto");
         try{ if(chk&&chk.checked) localStorage.setItem("pa_auto","1"); else localStorage.removeItem("pa_auto"); }catch(e){}
+        registrarUsuario(LIC.n,false);
         abrir(); return;
       }
       var u=$p("puser").value.trim(), p=$p("ppass").value;
       Promise.all([sha256(u),sha256(p)]).then(function(h){
         if(h[0]===null){ msg(err,"e1"); return; }
-        if(h[0]===HU&&h[1]===HP){ abrir(); }
+        if(h[0]===HU&&h[1]===HP){ registrarUsuario(u,true); abrir(); }
         else { msg(err,"e2"); $p("ppass").value=""; }
       });
     });
@@ -883,6 +922,8 @@ window.PA_CONTATO = {
   var jaAberto=false;
   try{ jaAberto=(sessionStorage.getItem("pa_ok")==="1"); }catch(e){}
   if(jaAberto){ abrir(); return; }
+  /* ainda no portal: o cabeçalho do site não mostra ninguém */
+  try{ sessionStorage.removeItem("pa_nome"); sessionStorage.removeItem("pa_prop"); }catch(e){}
 
   aplicarIdioma(l0);
   var pu=$p("puser"); if(pu&&pu.focus) pu.focus();
@@ -897,7 +938,7 @@ window.PA_CONTATO = {
         try{ auto=(localStorage.getItem("pa_auto")==="1"); }catch(e){}
         if(chk) chk.checked=auto;
         pintarLicenca();
-        if(auto&&diasAte(LIC.e)>=0) abrir();
+        if(auto&&diasAte(LIC.e)>=0){ registrarUsuario(LIC.n,false); abrir(); }
       } else {
         /* chave adulterada ou de outra instalação: não serve, sai da memória */
         if(r.motivo==="aE3"||r.motivo==="aE5") apagar();
@@ -17890,6 +17931,8 @@ const T={
       buscaT:"Busca: ",res1:"resultado para o termo buscado",resN:"resultados para o termo buscado",
       vazioQ:'Nenhum equipamento encontrado para "',vazioG:"Nenhum equipamento neste grupo ainda.",
       fSup:"Suporte técnico",fMan:"Manual do usuário",
+      sair:"Sair",sairT:"Sair e voltar à tela de entrada",
+      hLic:"Licenciado",hProp:"Acesso",
       supT:"Suporte técnico",
       supH:"Dúvida de uso, divergência de resultado ou erro na tela.",
       supMail:"E-mail",supAntes:"Antes de chamar",
@@ -17905,6 +17948,8 @@ const T={
       buscaT:"Search: ",res1:"result for this term",resN:"results for this term",
       vazioQ:'No equipment found for "',vazioG:"No equipment in this group yet.",
       fSup:"Technical support",fMan:"User manual",
+      sair:"Sign out",sairT:"Sign out and return to the entry screen",
+      hLic:"Licensed to",hProp:"Signed in",
       supT:"Technical support",
       supH:"Usage question, result discrepancy or an error on screen.",
       supMail:"E-mail",supAntes:"Before you write",
@@ -17918,6 +17963,21 @@ function nomeGrupo(g){ var m=(DB.meta.i18n&&DB.meta.i18n.grupos)||{}; return LAN
 function nomeSub(x){ var m=(DB.meta.i18n&&DB.meta.i18n.subgrupos)||{}; return LANG==="en"?(m[x]||x):x; }
 function nomeModelo(e){ return (LANG==="en"&&e.modelo_en)?e.modelo_en:e.modelo; }
 function resumoDe(e){ return (LANG==="en"&&e.resumo_en)?e.resumo_en:(e.resumo||e.subtipo); }
+/* Nome de quem esta usando, no cabecalho. O portal grava na sessao e chama
+   esta funcao; o setLang chama de novo, porque o rotulo e traduzido e sem
+   isso ficava em portugues depois de trocar para o ingles.              */
+window.paPintarUsuario=function(){
+  var cx=document.getElementById("huser"),
+      ck=document.getElementById("huserK"),
+      cv=document.getElementById("huserV");
+  if(!cx) return;
+  var nome="",prop=false;
+  try{ nome=sessionStorage.getItem("pa_nome")||""; prop=(sessionStorage.getItem("pa_prop")==="1"); }catch(e){}
+  if(!nome){ cx.style.display="none"; return; }
+  cx.style.display="";
+  ck.textContent=prop?t("hProp"):t("hLic");
+  cv.textContent=nome; cv.title=nome;
+};
 function setLang(l){
   LANG=l; try{ localStorage.setItem("pa_lang",l); }catch(e){}
   document.body.classList.toggle("en",l==="en");
@@ -17928,6 +17988,9 @@ function setLang(l){
   $("#langnote").textContent=t("nota");
   var h=document.querySelector(".hver .k"); if(h)h.textContent=t("versao");
   var a=document.querySelector("aside h2"); if(a)a.textContent=t("equip").toUpperCase();
+  window.paPintarUsuario();
+  var sx=$("#hsairT"); if(sx)sx.textContent=t("sair");
+  var sb=$("#hsair");  if(sb)sb.title=t("sairT");
   var fs1=$("#f-suporte-t"); if(fs1)fs1.textContent=t("fSup");
   var fm1=$("#f-manual-t");  if(fm1)fm1.textContent=t("fMan");
   var td=document.querySelector(".navitem.all>span"); if(td)td.textContent=t("todos");
@@ -24010,6 +24073,25 @@ $("#burger").addEventListener("click",openDrawer);
 $("#overlay").addEventListener("click",closeDrawer);
 $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal();});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeModal();closeDrawer();}});
+
+/* ===================== SAIR =====================
+   Fecha a sessão e devolve a tela de entrada. A LICENÇA continua guardada:
+   quem sai não precisa colar a chave de novo, só clicar em Entrar. O que
+   cai é a sessão e a entrada automática — sem derrubar o "abrir direto
+   neste computador" o botão não teria efeito nenhum no recarregamento.  */
+(function(){
+  var b=document.getElementById("hsair");
+  if(!b) return;
+  b.addEventListener("click",function(){
+    try{
+      sessionStorage.removeItem("pa_ok");
+      sessionStorage.removeItem("pa_nome");
+      sessionStorage.removeItem("pa_prop");
+      localStorage.removeItem("pa_auto");
+    }catch(e){}
+    location.reload();
+  });
+})();
 
 /* ===================== RODAPÉ: suporte e manual =====================
    Os dois canais ficam aqui dentro, e não na tela de entrada: quem precisa
