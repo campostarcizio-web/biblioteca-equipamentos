@@ -119,7 +119,8 @@
         "subgrupos": [
           "Parafuso — tração e cisalhamento",
           "Chapas Tracionadas (emenda parafusada)",
-          "Tracionada com Efeito Alavanca (chapa em aba de perfil)"
+          "Tracionada com Efeito Alavanca (chapa em aba de perfil)",
+          "Excêntrica por Corte (carga fora do CG)"
         ]
       }
     ],
@@ -138,7 +139,9 @@
         "Tanques de Agitadores": "Agitated Tanks",
         "Mecanismos de Forno": "Furnace Mechanisms",
         "Torres de Resfriamento": "Cooling Towers",
-        "Ligações": "Connections"
+        "Ligações": "Connections",
+        "Carbonização": "Carbonization",
+        "Fundações": "Foundations"
       },
       "subgrupos": {
         "Correia Transportadora Convencional": "Conventional Belt Conveyor",
@@ -175,7 +178,10 @@
         "Torre de Resfriamento de Água (tiragem induzida)": "Water Cooling Tower (induced draft)",
         "Parafuso — tração e cisalhamento": "Bolt — tension and shear",
         "Chapas Tracionadas (emenda parafusada)": "Tension Plate Connection (bolted splice)",
-        "Tracionada com Efeito Alavanca (chapa em aba de perfil)": "Tension Connection with Prying Action"
+        "Tracionada com Efeito Alavanca (chapa em aba de perfil)": "Tension Connection with Prying Action",
+        "Excêntrica por Corte (carga fora do CG)": "Eccentric Shear (load off the centroid)",
+        "Planta de Carbonização e Pirólise (biomassa, RSU e pneu)": "Carbonization and Pyrolysis Plant (biomass, MSW and tyres)",
+        "Fundação de Eletrocentro (sapata, estaca e tubulão)": "E-house Foundation (spread footing, piles and caisson)"
       }
     }
   },
@@ -1055,7 +1061,7 @@
     {
       "id": "ligacao-excentrica-corte",
       "grupo": "Ligações",
-      "subgrupo": "Excêntrica por Corte (grupo de parafusos com carga fora do CG)",
+      "subgrupo": "Excêntrica por Corte (carga fora do CG)",
       "subtipo": "Grupo de parafusos sob força que não passa pelo centro de gravidade, pelo método elástico e pelo centro instantâneo de rotação",
       "fabricante": "Pré-dimensionamento",
       "modelo": "Ligação Excêntrica por Corte",
@@ -1070,7 +1076,7 @@
       "modelo_en": "Eccentric Shear Connection",
       "resumo_en": "Bolt group loaded away from its centroid: elastic vector method and instantaneous centre of rotation side by side, plate under shear, axial force and moment, block shear, and the minimum configuration to pass.",
       "grupo_en": "Connections",
-      "subgrupo_en": "Eccentric Shear Connection"
+      "subgrupo_en": "Eccentric Shear (load off the centroid)"
     }
   ],
   "versao": "2.16.0"
