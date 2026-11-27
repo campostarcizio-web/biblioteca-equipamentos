@@ -161,7 +161,33 @@
   .highlight td.v{color:var(--ok)}
   .placeholder{color:var(--muted);font-size:.9rem;text-align:center;padding:30px 10px}
   .note{font-size:.76rem;color:var(--muted);margin-top:14px;border-top:1px dashed var(--line);padding-top:10px}
-  footer{background:var(--navy);color:#9fb2c4;font-size:.8rem;padding:16px 20px;text-align:center;border-top:3px solid var(--gold)}
+  /* rodape em tres colunas: o texto fica centrado na folha e os botoes de
+     suporte e manual ficam na direita, sem empurrar o texto do centro.    */
+  footer{background:var(--navy);color:#9fb2c4;font-size:.8rem;padding:14px 20px;border-top:3px solid var(--gold);
+    display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}
+  footer .fspace{min-width:0}
+  footer .ftxt{text-align:center;min-width:0}
+  footer .facts{display:flex;gap:9px;justify-content:flex-end;flex-wrap:wrap}
+  footer .facts button{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:8px;cursor:pointer;
+    font:600 .76rem/1.2 inherit;color:#bed2e4;background:rgba(255,255,255,.06);
+    border:1px solid rgba(255,255,255,.13);transition:background .15s,border-color .15s,color .15s}
+  footer .facts button:hover{background:rgba(63,169,220,.16);border-color:rgba(79,189,232,.5);color:#eaf4fb}
+  footer .facts svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:1.9;
+    stroke-linecap:round;stroke-linejoin:round}
+  @media(max-width:760px){
+    footer{grid-template-columns:1fr;gap:10px}
+    footer .fspace{display:none}
+    footer .facts{justify-content:center}
+  }
+  /* cartao de suporte dentro da folha do modal */
+  .supcard .srow{display:flex;align-items:flex-start;gap:12px;padding:13px 0;border-bottom:1px solid #e3eaf2}
+  .supcard .srow:last-child{border-bottom:0}
+  .supcard .si{width:19px;height:19px;flex:none;margin-top:1px;stroke:var(--azul,#1E9BC4);fill:none;
+    stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .supcard .sk{font-weight:700;font-size:.92rem;color:#17344f;margin-bottom:2px}
+  .supcard .sd{font-size:.86rem;color:#5b7088;line-height:1.55}
+  .supcard .sd a{color:#1073a6;text-decoration:none;font-weight:600}
+  .supcard .sd a:hover{text-decoration:underline}
   @media(max-width:900px){.burger{display:block}.emblem{height:46px}.wm .l1{font-size:1.05rem}.wm .l2{font-size:.62rem}aside{position:fixed;top:72px;left:0;height:calc(100% - 72px);transform:translateX(-100%);transition:.22s;z-index:35}aside.open{transform:translateX(0)}.htag{display:none}.calcbody{grid-template-columns:1fr}.inputs{border-right:none;border-bottom:1px solid var(--line)}}
 
 /* ===================== PORTAL DE ENTRADA =====================
@@ -243,6 +269,78 @@ body.travado{overflow:hidden}
   #portal .pright{padding:30px 26px}
   #portal .pmods{grid-template-columns:1fr}
   }
+/* ===================== PORTAL: camada de produto =====================
+   Quatro acoes comerciais abaixo do acesso, o estado da licenca e os paineis
+   que substituem o conteudo do cartao da direita. A coluna da direita vira um
+   trocador de vistas: so uma .pview fica visivel por vez, e o cartao nao muda
+   de tamanho a ponto de pular na tela.                                     */
+#portal .pright{position:relative}
+#portal .pview{display:none}
+#portal .pview.on{display:block;animation:pfade .18s ease-out}
+@keyframes pfade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+/* --- grade dos quatro botoes --- */
+#portal .pacts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:22px}
+#portal .pacts button{width:100%;padding:11px 10px;font-size:12.8px;font-weight:600;letter-spacing:.1px;
+  color:#cfe0f0;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.12);
+  border-radius:9px;transition:background .15s,border-color .15s,color .15s,transform .15s;
+  display:flex;align-items:center;justify-content:center;gap:7px;line-height:1.25}
+#portal .pacts button:hover{background:rgba(63,169,220,.14);border-color:rgba(79,189,232,.55);
+  color:#eaf4fb;filter:none;transform:translateY(-1px)}
+#portal .pacts button svg{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;
+  stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#portal .pacts button[disabled]{opacity:.42;cursor:not-allowed;transform:none;
+  background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.09)}
+
+/* --- cartao de estado da licenca, no lugar do formulario --- */
+#portal .plic{border-radius:11px;padding:14px 16px;margin-bottom:18px;
+  border:1px solid rgba(79,189,232,.42);background:rgba(63,169,220,.10)}
+#portal .plic.warn{border-color:rgba(217,169,74,.55);background:rgba(217,169,74,.10)}
+#portal .plic.bad{border-color:rgba(255,120,120,.45);background:rgba(255,120,120,.09)}
+#portal .plic .lk{font-size:12.4px;font-weight:700;color:#9fd9f3;letter-spacing:.2px;margin-bottom:3px}
+#portal .plic.warn .lk{color:#e8c47a}
+#portal .plic.bad .lk{color:#ff9d9d}
+#portal .plic .lv{font-size:12.6px;color:#bcd0e4;line-height:1.5}
+#portal .plic .lv b{color:#e6f1fa;font-weight:600}
+
+/* --- caixa de texto da chave --- */
+#portal textarea{width:100%;box-sizing:border-box;padding:11px 13px;margin-bottom:14px;border-radius:9px;
+  border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:#eef4fa;
+  font:12.5px/1.5 ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace;
+  outline:none;resize:vertical;min-height:96px;transition:border-color .15s,background .15s}
+#portal textarea:focus{border-color:#3fa9dc;background:rgba(63,169,220,.08)}
+
+/* --- lista de itens dos paineis de compra e suporte --- */
+#portal .prow{display:flex;align-items:flex-start;gap:11px;padding:11px 0;
+  border-bottom:1px solid rgba(255,255,255,.07)}
+#portal .prow:last-of-type{border-bottom:0}
+#portal .prow .pi{width:17px;height:17px;flex:none;margin-top:1px;stroke:#4fbde8;fill:none;
+  stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#portal .prow .pk{font-size:12.9px;font-weight:600;color:#dce8f4;margin-bottom:2px}
+#portal .prow .pd{font-size:12.1px;color:#8ea4bd;line-height:1.5}
+#portal .prow a{color:#6fcbef;text-decoration:none;font-weight:600}
+#portal .prow a:hover{text-decoration:underline}
+
+/* --- rodape do painel: voltar e botao secundario --- */
+#portal .pback{width:auto;padding:0;margin-top:16px;background:none;border:0;color:#7f9ab5;
+  font-size:12.4px;font-weight:600;letter-spacing:0;display:inline-flex;align-items:center;gap:6px}
+#portal .pback:hover{color:#bcd6ea;filter:none}
+#portal .pok{min-height:19px;font-size:12.5px;color:#7fd4a6;margin-top:12px;text-align:center}
+
+/* --- "abrir direto neste computador" --- */
+#portal .pchk{display:flex;align-items:center;gap:9px;margin-top:14px;cursor:pointer;
+  font-size:12.4px;color:#90a6c0;user-select:none}
+#portal .pchk input{width:15px;height:15px;margin:0;padding:0;flex:none;accent-color:#3fa9dc;cursor:pointer}
+
+/* --- selo de versao no rodape do cartao --- */
+#portal .pver{margin-top:20px;padding-top:14px;border-top:1px solid rgba(255,255,255,.07);
+  display:flex;justify-content:space-between;align-items:center;font-size:11.4px;color:#647993}
+#portal .pver b{color:#8aa3bd;font-weight:600}
+
+@media(max-width:860px){
+  #portal .pacts{grid-template-columns:1fr}
+  #portal textarea{min-height:120px}
+}
 </style>
 </head>
 <body class="travado">
@@ -281,16 +379,86 @@ body.travado{overflow:hidden}
       </div>
     </div>
     <div class="pright">
-      <h2 data-i18n="tit">Acesso restrito</h2>
-      <p class="phint" data-i18n="hint">Uso interno de engenharia.</p>
-      <form id="pform" autocomplete="off">
-        <label for="puser" data-i18n="user">Usuário</label>
-        <input id="puser" type="text" autocomplete="off" spellcheck="false" />
-        <label for="ppass" data-i18n="pass">Senha</label>
-        <input id="ppass" type="password" autocomplete="off" />
-        <button type="submit" data-i18n="go">Entrar</button>
-        <div class="perr" id="perr"></div>
-      </form>
+
+      <!-- ============ VISTA 1: ACESSO ============ -->
+      <div class="pview on" id="pv-acesso">
+        <h2 data-i18n="tit">Acesso restrito</h2>
+        <p class="phint" id="phint" data-i18n="hint">Uso interno de engenharia.</p>
+
+        <!-- estado da licenca: preenchido pelo script quando houver chave guardada -->
+        <div class="plic" id="plic" style="display:none">
+          <div class="lk" id="plicK"></div>
+          <div class="lv" id="plicV"></div>
+        </div>
+
+        <form id="pform" autocomplete="off">
+          <div id="pcreds">
+            <label for="puser" data-i18n="user">Usuário</label>
+            <input id="puser" type="text" autocomplete="off" spellcheck="false" />
+            <label for="ppass" data-i18n="pass">Senha</label>
+            <input id="ppass" type="password" autocomplete="off" />
+          </div>
+          <button type="submit" data-i18n="go">Entrar</button>
+          <div class="perr" id="perr"></div>
+        </form>
+
+        <label class="pchk" id="pautoWrap" style="display:none">
+          <input type="checkbox" id="pauto" />
+          <span data-i18n="auto">Abrir direto neste computador</span>
+        </label>
+
+        <div class="pacts">
+          <button type="button" id="b-ativar">
+            <svg viewBox="0 0 24 24"><path d="M15 7a4 4 0 1 0-3.9 5H13l1.4 1.4L16 12l1.5 1.5L19 12l2-2-5.1-5.1"/><circle cx="16.5" cy="7.5" r=".8" fill="currentColor" stroke="none"/><path d="M11.1 12 4 19.1V21h2l1.3-1.3"/></svg>
+            <span data-i18n="bAtivar">Ativar licença</span>
+          </button>
+          <button type="button" id="b-comprar">
+            <svg viewBox="0 0 24 24"><path d="M3 4h2l2.3 10.4a2 2 0 0 0 2 1.6h7.5a2 2 0 0 0 2-1.5L20.5 8H6"/><circle cx="10" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/></svg>
+            <span data-i18n="bComprar">Comprar licença</span>
+          </button>
+        </div>
+
+        <div class="pver">
+          <span data-i18n="pverT">ProjectARK Engenharia</span>
+          <span><b id="pverN">—</b></span>
+        </div>
+      </div>
+
+      <!-- ============ VISTA 2: ATIVAR LICENCA ============ -->
+      <div class="pview" id="pv-ativar">
+        <h2 data-i18n="aTit">Ativar licença</h2>
+        <p class="phint" data-i18n="aHint">Cole aqui a chave que você recebeu. Ela fica guardada neste navegador.</p>
+        <label for="plicin" data-i18n="aLab">Chave de licença</label>
+        <textarea id="plicin" spellcheck="false" autocomplete="off" placeholder="PARK1...."></textarea>
+        <button type="button" id="b-ativar-go" data-i18n="aGo">Ativar</button>
+        <div class="perr" id="aerr"></div>
+        <div class="pok" id="aok"></div>
+        <button type="button" class="pback" data-voltar="1">← <span data-i18n="volta">Voltar</span></button>
+      </div>
+
+      <!-- ============ VISTA 3: COMPRAR LICENCA ============ -->
+      <div class="pview" id="pv-comprar">
+        <h2 data-i18n="cTit">Comprar licença</h2>
+        <p class="phint" data-i18n="cHint">Licença por profissional, com atualizações e suporte no período.</p>
+        <div class="prow">
+          <svg class="pi" viewBox="0 0 24 24"><path d="M12 3 3 7.5v5c0 4.6 3.8 8.4 9 9.5 5.2-1.1 9-4.9 9-9.5v-5Z"/><path d="m9 12 2 2 4-4"/></svg>
+          <div><div class="pk" data-i18n="c1k">O que está incluído</div>
+          <div class="pd" data-i18n="c1d">Todas as calculadoras do acervo, memorial de cálculo e croqui cotado em PDF, nas duas línguas, com as atualizações publicadas no período.</div></div>
+        </div>
+        <div class="prow">
+          <svg class="pi" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+          <div><div class="pk" data-i18n="c2k">Como funciona</div>
+          <div class="pd" data-i18n="c2d">Você recebe uma chave nominal com prazo de validade. Ela é ativada no botão "Ativar licença" e vale no navegador em que for ativada.</div></div>
+        </div>
+        <div class="prow">
+          <svg class="pi" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.8 8.8 0 0 1-3.9-.9L3 20.5l1.6-4.9A8.4 8.4 0 1 1 21 11.5Z"/></svg>
+          <div><div class="pk" data-i18n="c3k">Pedir a sua</div>
+          <div class="pd" data-i18n="c3d">Fale com a ProjectARK e informe o nome que deve constar na licença. A chave é emitida e enviada a você.</div></div>
+        </div>
+        <button type="button" id="b-comprar-go" data-i18n="cGo">Falar com a ProjectARK</button>
+        <button type="button" class="pback" data-voltar="1">← <span data-i18n="volta">Voltar</span></button>
+      </div>
+
     </div>
   </div>
 </div>
@@ -329,7 +497,20 @@ body.travado{overflow:hidden}
     <div class="grid" id="grid"></div>
   </main>
 </div>
-<footer id="foot">ProjectARK · Pré-dimensionamento de Equipamentos</footer>
+<footer>
+  <span class="fspace"></span>
+  <span class="ftxt" id="foot">ProjectARK · Pré-dimensionamento de Equipamentos</span>
+  <span class="facts">
+    <button type="button" id="f-suporte">
+      <svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.8 8.8 0 0 1-3.9-.9L3 20.5l1.6-4.9A8.4 8.4 0 1 1 21 11.5Z"/></svg>
+      <span id="f-suporte-t">Suporte técnico</span>
+    </button>
+    <button type="button" id="f-manual">
+      <svg viewBox="0 0 24 24"><path d="M4 4.8A1.8 1.8 0 0 1 5.8 3H11v18H5.8A1.8 1.8 0 0 1 4 19.2Z"/><path d="M20 4.8A1.8 1.8 0 0 0 18.2 3H13v18h5.2a1.8 1.8 0 0 0 1.8-1.8Z"/></svg>
+      <span id="f-manual-t">Manual do usuário</span>
+    </button>
+  </span>
+</footer>
 
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
 
@@ -337,14 +518,49 @@ body.travado{overflow:hidden}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script>
 
-/* ===================== PORTAL: verificação de acesso =====================
-   SHA-256 do usuário e da senha, comparados no navegador. Guardar o hash em
-   vez do texto evita expor uma senha que possa estar em uso noutro sistema —
-   mas não impede ninguém de contornar a tela. Isso está dito na própria
-   página, e é a razão de o conteúdo não conter nada sigiloso.              */
+/* ===================== DADOS COMERCIAIS =====================
+   Editar aqui, e só aqui. Lido pelo portal e pelo rodapé do site.
+
+   pub  = chave PÚBLICA de licenciamento, base64 (SPKI), emitida pelo
+          gerar-licenca.html. Vazia = licenciamento desligado: a tela segue
+          com usuário e senha e o botão Ativar avisa que não está
+          configurado. NUNCA colocar a chave privada aqui — ela fica só no
+          computador de quem emite.
+   wa   = WhatsApp, só dígitos, com país e DDD.
+   mail = e-mail de contato.
+   ============================================================ */
+window.PA_CONTATO = {
+  wa:   "5512996792711",
+  mail: "campostarcizio@gmail.com",
+  /* Chave pública do par emitido em 27/11/2026, cuja privada nunca saiu do
+     computador do emissor. Trocar esta linha invalida TODAS as licenças em
+     uso de uma vez — só com par novo e reemissão de todas elas. */
+  pub:  "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERc-HBuXTk2ccIl0TVhwOMFponm72hiYgLdCI22FkAbFwyohzQ6rN6AWnWVC5yI90qjMekwV9SuO_ziyXbdjQNw"
+};
+
+/* ===================== PORTAL: acesso e licença =====================
+   Duas portas para a mesma tela:
+
+   (a) ACESSO DO PROPRIETÁRIO — usuário e senha, conferidos por SHA-256 no
+       navegador. Guardar o hash em vez do texto evita expor uma senha que
+       possa estar em uso noutro sistema.
+
+   (b) LICENÇA DE CLIENTE — chave ASSINADA com ECDSA P-256. O par de chaves
+       nasce no computador do emissor; aqui dentro só existe a chave PÚBLICA,
+       que serve para conferir e não serve para emitir. Por isso ler o código
+       desta página não permite fabricar uma licença.
+
+   O que isto NÃO é, e está dito na própria página: controle de acesso. Site
+   estático, sem servidor — quem abrir o DevTools contorna a tela inteira.
+   A assinatura protege a EMISSÃO de licenças, não a leitura do conteúdo.
+   Enquanto for assim, nada sigiloso entra aqui.
+   ==================================================================== */
 (function(){
   var HU="235b3d1eec4c2416598ae0ec2287b6232ddee2fcfbade6480b8a96f2a6430be8";
   var HP="105e1549a4da279c3003e69462a95484b47338815acf93f1d31f38df20e58f40";
+
+  var PA=window.PA_CONTATO;
+
   var portal=document.getElementById("portal");
   if(!portal) return;
 
@@ -357,7 +573,44 @@ body.travado{overflow:hidden}
         tit:"Acesso restrito",hint:"Uso interno de engenharia.",
         user:"Usuário",pass:"Senha",go:"Entrar",
         e1:"Navegador sem suporte a criptografia. Use um navegador atual.",
-        e2:"Usuário ou senha incorretos."},
+        e2:"Usuário ou senha incorretos.",
+        auto:"Abrir direto neste computador",
+        bAtivar:"Ativar licença",bComprar:"Comprar licença",
+        bSuporte:"Suporte técnico",bManual:"Manual do usuário",
+        volta:"Voltar",pverT:"ProjectARK Engenharia",
+        /* licença */
+        licOk:"Licença ativa",licVen:"Licença vencida",licPerto:"Licença perto do vencimento",
+        licPara:"Licenciado para",licAte:"válida até",
+        licDias:"Faltam {d} dias.",licDia1:"Falta 1 dia.",licHoje:"Vence hoje.",
+        licVenMsg:"Venceu em {d}. Fale com a ProjectARK para renovar.",
+        licEntrar:"Entrar",
+        /* ativar */
+        aTit:"Ativar licença",aHint:"Cole aqui a chave que você recebeu. Ela fica guardada neste navegador.",
+        aLab:"Chave de licença",aGo:"Ativar",
+        aOk:"Licença ativada. Bem-vindo, {n}.",
+        aE0:"Licenciamento ainda não configurado nesta instalação.",
+        aE1:"Navegador sem suporte a criptografia. Use um navegador atual.",
+        aE2:"Cole a chave para continuar.",
+        aE3:"Chave inválida ou adulterada.",
+        aE4:"Esta chave venceu em {d}.",
+        aE5:"Chave de um formato que esta versão não reconhece.",
+        /* comprar */
+        cTit:"Comprar licença",cHint:"Licença por profissional, com atualizações e suporte no período.",
+        c1k:"O que está incluído",
+        c1d:"Todas as calculadoras do acervo, memorial de cálculo e croqui cotado em PDF, nas duas línguas, com as atualizações publicadas no período.",
+        c2k:"Como funciona",
+        c2d:"Você recebe uma chave nominal com prazo de validade. Ela é ativada no botão “Ativar licença” e vale no navegador em que for ativada.",
+        c3k:"Pedir a sua",
+        c3d:"Fale com a ProjectARK e informe o nome que deve constar na licença. A chave é emitida e enviada a você.",
+        cGo:"Falar com a ProjectARK",
+        cMsg:"Olá! Tenho interesse numa licença do ProjectARK.",
+        /* suporte */
+        sTit:"Suporte técnico",sHint:"Dúvida de uso, divergência de resultado ou erro na tela.",
+        sMail:"E-mail",sInfoK:"Antes de chamar",
+        sInfoD:"Diga qual calculadora, os valores de entrada e o que esperava. Com isso a divergência é reproduzida aqui em minutos.",
+        sGo:"Abrir conversa no WhatsApp",
+        sMsg:"Olá! Preciso de suporte no ProjectARK.",
+        sSem:"Canal não configurado nesta instalação."},
     en:{sub:"Preliminary sizing library for mechanical equipment in mining, mineral processing, steelmaking and utilities. Each routine returns the calculation record with acceptance criteria and status, plus a dimensioned PDF sketch.",
         m1:"Conveyors",m2:"Silos and hoppers",m3:"Crushers",m4:"Screens",
         m5:"Feeders",m6:"Flare and utilities",m7:"Gas cleaning",m8:"Sludge treatment",
@@ -365,9 +618,46 @@ body.travado{overflow:hidden}
         tit:"Restricted access",hint:"Internal engineering use.",
         user:"Username",pass:"Password",go:"Sign in",
         e1:"Browser without cryptography support. Please use an up-to-date browser.",
-        e2:"Incorrect username or password."}
+        e2:"Incorrect username or password.",
+        auto:"Open directly on this computer",
+        bAtivar:"Activate licence",bComprar:"Buy a licence",
+        bSuporte:"Technical support",bManual:"User manual",
+        volta:"Back",pverT:"ProjectARK Engenharia",
+        licOk:"Licence active",licVen:"Licence expired",licPerto:"Licence expiring soon",
+        licPara:"Licensed to",licAte:"valid until",
+        licDias:"{d} days left.",licDia1:"1 day left.",licHoje:"Expires today.",
+        licVenMsg:"Expired on {d}. Contact ProjectARK to renew.",
+        licEntrar:"Enter",
+        aTit:"Activate licence",aHint:"Paste the key you received. It is stored in this browser.",
+        aLab:"Licence key",aGo:"Activate",
+        aOk:"Licence activated. Welcome, {n}.",
+        aE0:"Licensing is not configured in this installation yet.",
+        aE1:"Browser without cryptography support. Please use an up-to-date browser.",
+        aE2:"Paste the key to continue.",
+        aE3:"Invalid or tampered key.",
+        aE4:"This key expired on {d}.",
+        aE5:"Key format not recognised by this version.",
+        cTit:"Buy a licence",cHint:"Per-professional licence, with updates and support during the term.",
+        c1k:"What is included",
+        c1d:"Every calculator in the library, the calculation record and the dimensioned PDF sketch, in both languages, with the updates published during the term.",
+        c2k:"How it works",
+        c2d:"You receive a named key with an expiry date. It is activated under “Activate licence” and works in the browser where it is activated.",
+        c3k:"Request yours",
+        c3d:"Contact ProjectARK with the name that should appear on the licence. The key is issued and sent to you.",
+        cGo:"Contact ProjectARK",
+        cMsg:"Hello! I am interested in a ProjectARK licence.",
+        sTit:"Technical support",sHint:"Usage question, result discrepancy or an error on screen.",
+        sMail:"E-mail",sInfoK:"Before you write",
+        sInfoD:"Tell us which calculator, the input values and what you expected. That is enough to reproduce the discrepancy here in minutes.",
+        sGo:"Open WhatsApp",
+        sMsg:"Hello! I need support with ProjectARK.",
+        sSem:"Channel not configured in this installation."}
   };
   var LANG="pt";
+  function T(k){ return (I18N[LANG]&&I18N[LANG][k])||I18N.pt[k]||""; }
+  function sub(s,o){ return String(s).replace(/\{(\w+)\}/g,function(m,k){ return (o&&o[k]!==undefined)?o[k]:m; }); }
+  function $p(id){ return document.getElementById(id); }
+
   function aplicarIdioma(l){
     if(!I18N[l]) l="pt";
     LANG=l;
@@ -383,48 +673,238 @@ body.travado{overflow:hidden}
       if(!bs[j]||!bs[j].getAttribute) continue;
       bs[j].className=(bs[j].getAttribute("data-lang")===l)?"on":"";
     }
-    /* mensagem de erro em cartaz muda junto com o idioma */
-    var e=document.getElementById("perr");
-    if(e&&e.getAttribute){ var ek=e.getAttribute("data-k"); e.textContent=ek?(d[ek]||""):""; }
+    /* mensagens em cartaz mudam junto com o idioma */
+    var ms=portal.querySelectorAll?portal.querySelectorAll("[data-k]"):[];
+    for(var m=0;m<ms.length;m++){
+      var mk=ms[m].getAttribute("data-k");
+      var mp=ms[m].getAttribute("data-kp");
+      if(mk) ms[m].textContent=sub(T(mk),mp?JSON.parse(mp):null);
+    }
     try{ localStorage.setItem("pa_lang",l); }catch(ex){}
     var de=document.documentElement;
     if(de&&de.setAttribute) de.setAttribute("lang", l==="en"?"en":"pt-BR");
+    pintarLicenca();
   }
   var lbs=portal.querySelectorAll?portal.querySelectorAll(".plang button"):[];
   for(var li=0;li<lbs.length;li++){
     (function(b){ if(b&&b.addEventListener&&b.getAttribute) b.addEventListener("click",function(){ aplicarIdioma(b.getAttribute("data-lang")); }); })(lbs[li]);
   }
-  var l0="pt";
-  try{ l0=localStorage.getItem("pa_lang")||((navigator.language||"pt").toLowerCase().indexOf("pt")===0?"pt":"en"); }catch(ex){}
-  aplicarIdioma(l0);
-  function T(k){ return (I18N[LANG]&&I18N[LANG][k])||I18N.pt[k]||""; }
-  function erroMsg(el,k){ if(el.setAttribute) el.setAttribute("data-k",k); el.textContent=T(k); }
+
+  function msg(el,k,par){
+    if(!el) return;
+    if(k){ el.setAttribute("data-k",k); if(par) el.setAttribute("data-kp",JSON.stringify(par)); else el.removeAttribute("data-kp");
+           el.textContent=sub(T(k),par); }
+    else { el.removeAttribute("data-k"); el.removeAttribute("data-kp"); el.textContent=""; }
+  }
+
+  /* ============================ TROCA DE VISTAS ============================ */
+  function vista(id){
+    var vs=portal.querySelectorAll(".pview");
+    for(var i=0;i<vs.length;i++) vs[i].className="pview"+(vs[i].id===id?" on":"");
+  }
+  var vb=portal.querySelectorAll("[data-voltar]");
+  for(var vi=0;vi<vb.length;vi++) vb[vi].addEventListener("click",function(){ vista("pv-acesso"); });
+
+  /* ============================ LICENÇA ============================
+     Formato:  PARK1.<payload base64url>.<assinatura base64url>
+     payload JSON: {n:"nome do licenciado", e:"AAAA-MM-DD", s:"série"}
+     A assinatura cobre os bytes de "PARK1.<payload>", em ECDSA P-256/SHA-256.
+     ================================================================ */
+  function b64urlToBytes(s){
+    s=String(s).replace(/-/g,"+").replace(/_/g,"/");
+    while(s.length%4) s+="=";
+    var bin=atob(s), out=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i);
+    return out;
+  }
+  function temCrypto(){ return !!(window.crypto&&window.crypto.subtle); }
+
+  var _pub=null;
+  function chavePublica(){
+    if(_pub) return _pub;
+    if(!PA.pub||!temCrypto()) return null;
+    try{
+      _pub=window.crypto.subtle.importKey("spki",b64urlToBytes(PA.pub).buffer,
+        {name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
+    }catch(e){ return null; }
+    return _pub;
+  }
+
+  /* Devolve Promise de {ok, dados, motivo}. Nunca lança. */
+  function conferir(chave){
+    var falha=function(m){ return Promise.resolve({ok:false,motivo:m}); };
+    if(!PA.pub) return falha("aE0");
+    if(!temCrypto())  return falha("aE1");
+    var t=String(chave||"").replace(/\s+/g,"");
+    if(!t) return falha("aE2");
+    var p=t.split(".");
+    if(p.length!==3||p[0]!=="PARK1") return falha("aE5");
+    var dados;
+    try{ dados=JSON.parse(new TextDecoder().decode(b64urlToBytes(p[1]))); }
+    catch(e){ return falha("aE3"); }
+    if(!dados||!dados.n||!dados.e) return falha("aE3");
+    var kp=chavePublica();
+    if(!kp) return falha("aE0");
+    var assinado=new TextEncoder().encode(p[0]+"."+p[1]);
+    var sig;
+    try{ sig=b64urlToBytes(p[2]); }catch(e){ return falha("aE3"); }
+    return kp.then(function(k){
+      return window.crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},k,sig,assinado);
+    }).then(function(ok){
+      if(!ok) return {ok:false,motivo:"aE3"};
+      return {ok:true,dados:dados};
+    }).catch(function(){ return {ok:false,motivo:"aE3"}; });
+  }
+
+  function diasAte(iso){
+    var d=new Date(iso+"T23:59:59");
+    if(isNaN(d.getTime())) return NaN;
+    var hoje=new Date(); hoje.setHours(0,0,0,0);
+    return Math.ceil((d.getTime()-hoje.getTime())/86400000);
+  }
+  function dataBr(iso){
+    var p=String(iso).split("-");
+    if(p.length!==3) return iso;
+    return (LANG==="en")?(p[2]+"/"+p[1]+"/"+p[0]):(p[2]+"/"+p[1]+"/"+p[0]);
+  }
+
+  var LIC=null;                      /* {n,e,s} da licença conferida, ou null */
+  function guardada(){ try{ return localStorage.getItem("pa_lic")||""; }catch(e){ return ""; } }
+  function guardar(t){ try{ localStorage.setItem("pa_lic",t); }catch(e){} }
+  function apagar(){ try{ localStorage.removeItem("pa_lic"); }catch(e){} }
+
+  function pintarLicenca(){
+    var cx=$p("plic"), ck=$p("plicK"), cv=$p("plicV"),
+        creds=$p("pcreds"), hint=$p("phint"), autow=$p("pautoWrap"),
+        bot=$p("pform")?$p("pform").querySelector("button[type=submit]"):null;
+    if(!cx) return;
+    if(!LIC){
+      cx.style.display="none";
+      if(creds) creds.style.display="";
+      if(autow) autow.style.display="none";
+      if(hint) hint.textContent=T("hint");
+      if(bot) bot.textContent=T("go");
+      return;
+    }
+    var d=diasAte(LIC.e), venc=(d<0);
+    cx.style.display="";
+    cx.className="plic"+(venc?" bad":(d<=30?" warn":""));
+    ck.textContent=venc?T("licVen"):(d<=30?T("licPerto"):T("licOk"));
+    var linha=T("licPara")+" <b>"+String(LIC.n).replace(/[<>&]/g,"")+"</b> · "+
+              T("licAte")+" <b>"+dataBr(LIC.e)+"</b>";
+    if(venc) linha+="<br/>"+sub(T("licVenMsg"),{d:dataBr(LIC.e)});
+    else if(d===0) linha+="<br/>"+T("licHoje");
+    else if(d===1) linha+="<br/>"+T("licDia1");
+    else if(d<=30) linha+="<br/>"+sub(T("licDias"),{d:d});
+    cv.innerHTML=linha;
+    /* com licença válida o acesso é direto: sem usuário e senha */
+    if(creds) creds.style.display=venc?"":"none";
+    if(hint)  hint.textContent=venc?T("hint"):"";
+    if(autow) autow.style.display=venc?"none":"flex";
+    if(bot)   bot.textContent=venc?T("go"):T("licEntrar");
+  }
+
+  /* ============================ ABRIR O SITE ============================ */
   function abrir(){
     portal.style.display="none";
     document.body.classList.remove("travado");
     try{ sessionStorage.setItem("pa_ok","1"); }catch(e){}
   }
-  try{ if(sessionStorage.getItem("pa_ok")==="1"){ abrir(); return; } }catch(e){}
+
+  /* ============================ AÇÕES DOS BOTÕES ============================ */
+  function waLink(txt){
+    if(!PA.wa) return "";
+    return "https://wa.me/"+PA.wa+"?text="+encodeURIComponent(txt);
+  }
+  function versao(){
+    var v=$p("pverN");
+    return (v&&v.textContent&&v.textContent!=="—")?(" (v"+v.textContent+")"):"";
+  }
+
+  $p("b-ativar").addEventListener("click",function(){
+    vista("pv-ativar");
+    msg($p("aerr"),null); msg($p("aok"),null);
+    var i=$p("plicin"); if(i){ i.value=""; if(i.focus) i.focus(); }
+  });
+  $p("b-comprar").addEventListener("click",function(){ vista("pv-comprar"); });
+  $p("b-comprar-go").addEventListener("click",function(){
+    var t=T("cMsg")+versao();
+    if(PA.wa) window.open(waLink(t),"_blank","noopener");
+    else if(PA.mail) window.location.href="mailto:"+PA.mail+"?subject="+
+      encodeURIComponent("ProjectARK — licença")+"&body="+encodeURIComponent(t);
+  });
+
+  $p("b-ativar-go").addEventListener("click",function(){
+    var t=$p("plicin")?$p("plicin").value:"";
+    msg($p("aerr"),null); msg($p("aok"),null);
+    conferir(t).then(function(r){
+      if(!r.ok){ msg($p("aerr"),r.motivo); return; }
+      if(diasAte(r.dados.e)<0){ msg($p("aerr"),"aE4",{d:dataBr(r.dados.e)}); return; }
+      guardar(String(t).replace(/\s+/g,""));
+      LIC=r.dados;
+      pintarLicenca();
+      msg($p("aok"),"aOk",{n:r.dados.n});
+      setTimeout(function(){ vista("pv-acesso"); },900);
+    });
+  });
+
+  /* ============================ ENTRADA ============================ */
+  var form=$p("pform"), err=$p("perr");
+  if(form&&form.addEventListener){
+    form.addEventListener("submit",function(ev){
+      ev.preventDefault();
+      msg(err,null);
+      /* licença válida entra direto, sem usuário e senha */
+      if(LIC&&diasAte(LIC.e)>=0){
+        var chk=$p("pauto");
+        try{ if(chk&&chk.checked) localStorage.setItem("pa_auto","1"); else localStorage.removeItem("pa_auto"); }catch(e){}
+        abrir(); return;
+      }
+      var u=$p("puser").value.trim(), p=$p("ppass").value;
+      Promise.all([sha256(u),sha256(p)]).then(function(h){
+        if(h[0]===null){ msg(err,"e1"); return; }
+        if(h[0]===HU&&h[1]===HP){ abrir(); }
+        else { msg(err,"e2"); $p("ppass").value=""; }
+      });
+    });
+  }
   function sha256(txt){
-    if(!(window.crypto&&window.crypto.subtle)) return Promise.resolve(null);
+    if(!temCrypto()) return Promise.resolve(null);
     return window.crypto.subtle.digest("SHA-256",new TextEncoder().encode(txt))
       .then(function(b){ return Array.prototype.map.call(new Uint8Array(b),
         function(x){ return ("0"+x.toString(16)).slice(-2); }).join(""); });
   }
-  var form=document.getElementById("pform"), err=document.getElementById("perr");
-  if(!form||!form.addEventListener) return;
-  form.addEventListener("submit",function(ev){
-    ev.preventDefault();
-    var u=document.getElementById("puser").value.trim();
-    var p=document.getElementById("ppass").value;
-    err.textContent=""; if(err.removeAttribute) err.removeAttribute("data-k");
-    Promise.all([sha256(u),sha256(p)]).then(function(h){
-      if(h[0]===null){ erroMsg(err,"e1"); return; }
-      if(h[0]===HU&&h[1]===HP){ abrir(); }
-      else { erroMsg(err,"e2"); document.getElementById("ppass").value=""; }
+
+  /* ============================ PARTIDA ============================ */
+  var l0="pt";
+  try{ l0=localStorage.getItem("pa_lang")||((navigator.language||"pt").toLowerCase().indexOf("pt")===0?"pt":"en"); }catch(ex){}
+
+  /* a sessão já aberta continua aberta */
+  var jaAberto=false;
+  try{ jaAberto=(sessionStorage.getItem("pa_ok")==="1"); }catch(e){}
+  if(jaAberto){ abrir(); return; }
+
+  aplicarIdioma(l0);
+  var pu=$p("puser"); if(pu&&pu.focus) pu.focus();
+
+  /* confere a licença guardada e, se o usuário pediu, entra sozinho */
+  var g=guardada();
+  if(g){
+    conferir(g).then(function(r){
+      if(r.ok){
+        LIC=r.dados;
+        var chk=$p("pauto"); var auto=false;
+        try{ auto=(localStorage.getItem("pa_auto")==="1"); }catch(e){}
+        if(chk) chk.checked=auto;
+        pintarLicenca();
+        if(auto&&diasAte(LIC.e)>=0) abrir();
+      } else {
+        /* chave adulterada ou de outra instalação: não serve, sai da memória */
+        if(r.motivo==="aE3"||r.motivo==="aE5") apagar();
+        pintarLicenca();
+      }
     });
-  });
-  var pu=document.getElementById("puser"); if(pu&&pu.focus) pu.focus();
+  }
 })();
 let DB={meta:{},equipamentos:[]};
 let curGrupo="",curSub="",CUR_EQ=null;
@@ -17409,6 +17889,13 @@ const T={
       un:"equipamento",up:"equipamentos",
       buscaT:"Busca: ",res1:"resultado para o termo buscado",resN:"resultados para o termo buscado",
       vazioQ:'Nenhum equipamento encontrado para "',vazioG:"Nenhum equipamento neste grupo ainda.",
+      fSup:"Suporte técnico",fMan:"Manual do usuário",
+      supT:"Suporte técnico",
+      supH:"Dúvida de uso, divergência de resultado ou erro na tela.",
+      supMail:"E-mail",supAntes:"Antes de chamar",
+      supAntesD:"Diga qual calculadora, os valores de entrada e o que esperava. Com isso a divergência é reproduzida aqui em minutos.",
+      supMsg:"Olá! Preciso de suporte no ProjectARK",
+      supSem:"Canal não configurado nesta instalação.",
       nota:""},
   en:{equip:"Equipment",todos:"All",titulo:"Equipment Sizing",
       sub:"Preliminary sizing routines to ABNT, EN and API standards",
@@ -17417,6 +17904,13 @@ const T={
       un:"item",up:"items",
       buscaT:"Search: ",res1:"result for this term",resN:"results for this term",
       vazioQ:'No equipment found for "',vazioG:"No equipment in this group yet.",
+      fSup:"Technical support",fMan:"User manual",
+      supT:"Technical support",
+      supH:"Usage question, result discrepancy or an error on screen.",
+      supMail:"E-mail",supAntes:"Before you write",
+      supAntesD:"Tell us which calculator, the input values and what you expected. That is enough to reproduce the discrepancy here in minutes.",
+      supMsg:"Hello! I need support with ProjectARK",
+      supSem:"Channel not configured in this installation.",
       nota:"Calculation sheets are currently available in Portuguese only. Equipment names, summaries and navigation are translated."}
 };
 function t(k){ return (T[LANG]||T.pt)[k]; }
@@ -17434,6 +17928,8 @@ function setLang(l){
   $("#langnote").textContent=t("nota");
   var h=document.querySelector(".hver .k"); if(h)h.textContent=t("versao");
   var a=document.querySelector("aside h2"); if(a)a.textContent=t("equip").toUpperCase();
+  var fs1=$("#f-suporte-t"); if(fs1)fs1.textContent=t("fSup");
+  var fm1=$("#f-manual-t");  if(fm1)fm1.textContent=t("fMan");
   var td=document.querySelector(".navitem.all>span"); if(td)td.textContent=t("todos");
   buildMenu(); selectFilter(curGrupo,curSub);
 }
@@ -23500,6 +23996,8 @@ function paginaDeclaracao(doc){
   }catch(e){}
 }
 function closeModal(){$("#modal").classList.remove("open");}
+/* abre a folha do modal com um conteudo avulso (suporte, avisos) */
+function abrirFolha(html){ $("#sheet").innerHTML=html; $("#modal").classList.add("open"); }
 var _bt=null;
 $("#busca").addEventListener("input",function(){
   clearTimeout(_bt); var v=this.value;
@@ -23513,9 +24011,47 @@ $("#overlay").addEventListener("click",closeDrawer);
 $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal();});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeModal();closeDrawer();}});
 
+/* ===================== RODAPÉ: suporte e manual =====================
+   Os dois canais ficam aqui dentro, e não na tela de entrada: quem precisa
+   de suporte ou de manual já está usando o site. Os dados de contato vêm do
+   bloco PA_CONTATO, que é o mesmo que o portal lê.                        */
+(function(){
+  var PA=window.PA_CONTATO||{};
+  function versaoTxt(){ var v=DB&&DB.meta&&DB.meta.versao; return v?(" (v"+v+")"):""; }
+  function waLink(txt){ return PA.wa?("https://wa.me/"+PA.wa+"?text="+encodeURIComponent(txt)):""; }
+  function fmtWa(n){
+    var d=String(n||"");
+    if(d.length===13) return "+"+d.slice(0,2)+" "+d.slice(2,4)+" "+d.slice(4,9)+"-"+d.slice(9);
+    return d?("+"+d):"";
+  }
+  var bm=document.getElementById("f-manual");
+  if(bm) bm.addEventListener("click",function(){ window.open("manual.html","_blank","noopener"); });
+
+  var bs=document.getElementById("f-suporte");
+  if(bs) bs.addEventListener("click",function(){
+    var msg=t("supMsg")+versaoTxt();
+    var wa=waLink(msg);
+    var h='<div class="supcard"><h2 style="margin:0 0 4px">'+t("supT")+'</h2>'+
+      '<p style="color:#5b7088;font-size:.9rem;margin:0 0 14px">'+t("supH")+'</p>'+
+      '<div class="srow"><svg class="si" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.8 8.8 0 0 1-3.9-.9L3 20.5l1.6-4.9A8.4 8.4 0 1 1 21 11.5Z"/></svg>'+
+      '<div><div class="sk">WhatsApp</div><div class="sd">'+
+      (PA.wa?('<a href="'+wa+'" target="_blank" rel="noopener">'+fmtWa(PA.wa)+'</a>'):t("supSem"))+'</div></div></div>'+
+      '<div class="srow"><svg class="si" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>'+
+      '<div><div class="sk">'+t("supMail")+'</div><div class="sd">'+
+      (PA.mail?('<a href="mailto:'+PA.mail+'?subject='+encodeURIComponent("ProjectARK"+versaoTxt())+'">'+PA.mail+'</a>'):t("supSem"))+'</div></div></div>'+
+      '<div class="srow"><svg class="si" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.2v.1"/></svg>'+
+      '<div><div class="sk">'+t("supAntes")+'</div><div class="sd">'+t("supAntesD")+'</div></div></div>'+
+      '</div>';
+    abrirFolha(h);
+  });
+})();
+
 fetch("equipamentos.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.json()).then(d=>{
   DB=d;
   $("#hver").textContent=d.meta.versao;
+  /* o portal mostra a mesma versão; ele carrega antes do fetch, então o
+     número chega aqui. Também entra nas mensagens de suporte e de compra. */
+  var pv=document.getElementById("pverN"); if(pv) pv.textContent=d.meta.versao;
   setLang(LANG);
   $("#foot").textContent="ProjectARK · Pré-dimensionamento de Equipamentos · v"+d.meta.versao;
   buildMenu();render();

@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Manual do usuário · ProjectARK</title>
+<meta name="description" content="Manual de uso da biblioteca de pré-dimensionamento de equipamentos da ProjectARK Engenharia."/>
+<link rel="icon" href="logo3.png?v=1"/>
+<style>
+:root{
+  --navy:#0E1B2E; --navy2:#16263d; --navy3:#1d3047;
+  --teal:#1E9BC4; --teal-d:#16789a; --gold:#D9A94A;
+  --bg:#eef1f4; --card:#ffffff; --ink:#1c2733; --muted:#5f6b78; --line:#d7dde3;
+  --ok:#2e8b4f; --okbg:#e7f4ec; --warn:#8a6a1f; --warnbg:#fdf4e0;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",system-ui,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.62}
+a{color:var(--teal-d)}
+header{position:sticky;top:0;z-index:40;background:var(--navy);border-bottom:3px solid var(--gold);
+  padding:11px 20px;display:flex;align-items:center;gap:16px}
+header .wm{display:flex;flex-direction:column;line-height:1.15}
+header .l1{font-size:1.05rem;font-weight:600;letter-spacing:.2px}
+header .l1 .p{color:#e8eef5}.l1 .a{color:var(--gold)}.l1 .e{color:#8fa6bd;font-weight:400;font-size:.95rem}
+header .l2{font-size:.72rem;color:#7f9bb3;letter-spacing:.09em;text-transform:uppercase}
+header .volta{margin-left:auto;display:inline-flex;align-items:center;gap:7px;padding:7px 14px;border-radius:8px;
+  color:#bed2e4;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.13);
+  text-decoration:none;font-size:.82rem;font-weight:600;transition:.15s}
+header .volta:hover{background:rgba(30,155,196,.18);border-color:rgba(30,155,196,.5);color:#eaf4fb}
+
+.wrap{max-width:1140px;margin:0 auto;padding:26px 20px 70px;display:grid;grid-template-columns:232px 1fr;gap:28px;align-items:start}
+nav{position:sticky;top:76px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 14px}
+nav h3{margin:0 0 10px;font-size:.7rem;letter-spacing:.11em;text-transform:uppercase;color:#7b8794}
+nav a{display:block;padding:6px 9px;border-radius:7px;font-size:.87rem;color:#3c4c5e;text-decoration:none;transition:.12s}
+nav a:hover{background:#eef5fa;color:var(--teal-d)}
+main{min-width:0}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:26px 30px;margin-bottom:18px;
+  scroll-margin-top:80px}
+h1{font-size:1.62rem;margin:0 0 6px;letter-spacing:-.2px}
+.lead{color:var(--muted);font-size:1rem;margin:0 0 4px}
+h2{font-size:1.16rem;margin:0 0 14px;color:#17344f;display:flex;align-items:center;gap:11px}
+h2 .n{display:inline-flex;width:26px;height:26px;flex:none;border-radius:50%;background:#e6f3f9;color:var(--teal-d);
+  font-size:.82rem;font-weight:700;align-items:center;justify-content:center}
+h3{font-size:.98rem;margin:22px 0 7px;color:#22425f}
+p{margin:0 0 12px}
+ul,ol{margin:0 0 12px;padding-left:22px}
+li{margin-bottom:6px}
+code{font:.86rem ui-monospace,Menlo,Consolas,monospace;background:#eef2f6;border:1px solid #dde4ea;
+  padding:1px 6px;border-radius:5px;color:#1f4a66}
+table{width:100%;border-collapse:collapse;margin:6px 0 16px;font-size:.9rem}
+th,td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:#f4f7fa;font-size:.74rem;letter-spacing:.07em;text-transform:uppercase;color:#64748b;font-weight:700}
+tr:last-child td{border-bottom:0}
+.nota{border-left:3px solid var(--teal);background:#f2f9fc;padding:13px 16px;border-radius:0 9px 9px 0;margin:4px 0 16px}
+.nota.av{border-left-color:var(--gold);background:var(--warnbg)}
+.nota .t{font-weight:700;font-size:.88rem;margin-bottom:3px;color:#17344f}
+.nota.av .t{color:var(--warn)}
+.nota p{margin:0;font-size:.91rem;color:#48596b}
+.sel{display:inline-block;padding:2px 9px;border-radius:999px;background:#eaf4f9;border:1px solid #cfe4ee;
+  font-size:.78rem;color:#1a6d92;font-weight:600}
+.st{display:inline-block;padding:1px 8px;border-radius:5px;font-size:.78rem;font-weight:700}
+.st.a{background:var(--okbg);color:var(--ok)}
+.st.r{background:#fdeaea;color:#b23b3b}
+.st.v{background:var(--warnbg);color:var(--warn)}
+footer{background:var(--navy);color:#9fb2c4;font-size:.8rem;padding:16px 20px;text-align:center;border-top:3px solid var(--gold)}
+@media(max-width:860px){
+  .wrap{grid-template-columns:1fr;padding:18px 14px 50px}
+  nav{position:static}
+  section{padding:20px 18px}
+}
+@media print{
+  header .volta,nav{display:none}
+  .wrap{display:block;max-width:none;padding:0}
+  section{break-inside:avoid;border:0;border-bottom:1px solid #ccc;border-radius:0;padding:14px 0}
+  body{background:#fff}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wm">
+    <div class="l1"><span class="p">Project</span><span class="a">ARK</span> <span class="e">Engenharia</span></div>
+    <div class="l2">Manual do usuário</div>
+  </div>
+  <a class="volta" href="index.html">← Voltar à biblioteca</a>
+</header>
+
+<div class="wrap">
+  <nav>
+    <h3>Neste manual</h3>
+    <a href="#oque">1 · O que é, e o que não é</a>
+    <a href="#achar">2 · Achar a calculadora</a>
+    <a href="#usar">3 · Usar uma calculadora</a>
+    <a href="#memorial">4 · Ler o memorial</a>
+    <a href="#croqui">5 · Ler o croqui</a>
+    <a href="#minimos">6 · Configuração mínima</a>
+    <a href="#pdf">7 · O relatório em PDF</a>
+    <a href="#idioma">8 · Idioma</a>
+    <a href="#licenca">9 · Licença</a>
+    <a href="#limites">10 · Limites de uso</a>
+    <a href="#suporte">11 · Suporte</a>
+  </nav>
+
+  <main>
+    <section>
+      <h1>Manual do usuário</h1>
+      <p class="lead">Como usar a biblioteca de pré-dimensionamento da ProjectARK — do campo de entrada
+      até o relatório que você anexa ao projeto.</p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="oque">
+      <h2><span class="n">1</span>O que é, e o que não é</h2>
+      <p>Esta biblioteca reúne rotinas de <b>pré-dimensionamento</b> de equipamentos mecânicos e de
+      elementos estruturais para mineração, beneficiamento, siderurgia e utilidades. Cada rotina resolve
+      um caso fechado, mostra a conta inteira e diz o que governou.</p>
+
+      <h3>O que ela entrega</h3>
+      <ul>
+        <li>A <b>grandeza dimensionante</b> — potência, área, espessura, resistência — com o critério de aceitação ao lado.</li>
+        <li>O <b>memorial de cálculo</b> passo a passo, com a equação e a norma de cada linha.</li>
+        <li>O <b>croqui cotado</b>, que mostra de onde sai cada distância que entrou na conta.</li>
+        <li>Um <b>relatório em PDF</b> pronto para anexar, com memorial, croqui e as limitações declaradas.</li>
+      </ul>
+
+      <div class="nota av">
+        <div class="t">O que ela não substitui</div>
+        <p>Resultado de pré-projeto. Não substitui o cálculo detalhado, a verificação por elementos finitos,
+        a folha de dados do fabricante nem a responsabilidade técnica de quem assina o projeto. Toda rotina
+        traz, na própria saída, uma seção dizendo o que ela <i>não</i> verifica — leia essa seção antes de
+        usar o número.</p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="achar">
+      <h2><span class="n">2</span>Achar a calculadora</h2>
+      <p>Três caminhos, todos levando ao mesmo lugar:</p>
+      <table>
+        <tr><th style="width:26%">Caminho</th><th>Quando usar</th></tr>
+        <tr><td><b>Barra lateral</b></td>
+            <td>Quando você sabe a família: Transportadores, Silos, Britadores, Peneiras, Ligações…
+            O número ao lado do grupo é quantas rotinas ele tem.</td></tr>
+        <tr><td><b>Busca</b></td>
+            <td>Aceita o nome do equipamento, o grupo e também a <b>norma</b>. Digitar
+            <code>NBR 8800</code> traz tudo que é verificado por ela.</td></tr>
+        <tr><td><b>Todos</b></td>
+            <td>Para varrer o acervo inteiro quando você ainda não sabe o que procura.</td></tr>
+      </table>
+      <p>Cada cartão traz o resumo do que a rotina faz e as normas que ela aplica. O botão
+      <span class="sel">Abrir cálculo</span> abre a folha de trabalho.</p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="usar">
+      <h2><span class="n">3</span>Usar uma calculadora</h2>
+      <p>A folha tem duas metades: <b>entradas</b> à esquerda, <b>resultados</b> à direita. O cálculo
+      refaz sozinho a cada mudança — não existe botão de recalcular a apertar toda hora.</p>
+
+      <h3>Os campos</h3>
+      <ul>
+        <li>Os campos vêm agrupados por assunto, com um título em caixa alta separando cada bloco.</li>
+        <li>O rótulo diz o que o valor é, e a unidade aparece à direita. <b>Respeite a unidade escrita</b>:
+        a maioria das rotinas pede milímetro, e digitar o valor em centímetro é o erro mais comum.</li>
+        <li>Campos de seleção trazem a opção usual já marcada. Quando houver uma escolha que a norma deixa
+        ao projetista — plástico ou elástico, deformação no furo limitante ou não —, ela aparece como
+        seleção, e não é arbitrada por nós.</li>
+        <li>Vários campos aceitam <code>0</code> com o sentido de <i>“calcule você”</i>. O rótulo avisa
+        quando é o caso.</li>
+      </ul>
+
+      <h3>Quando o resultado não aparece</h3>
+      <p>Se uma entrada deixa a geometria impossível, a rotina não devolve um número errado: ela
+      <b>para e explica</b>, apontando quais campos estão em conflito. Exemplos reais: gabarito menor que
+      o diâmetro do parafuso, espaçamento que faz os furos se tocarem, número ímpar de colunas numa ligação
+      que é simétrica por definição. Corrija o campo apontado e o resultado volta.</p>
+
+      <div class="nota">
+        <div class="t">Valores de partida</div>
+        <p>Toda calculadora abre com um caso preenchido e coerente. Use-o para ver a rotina funcionando
+        antes de trocar pelos seus dados — e, em várias delas, esse caso é exatamente o exercício de
+        referência usado na validação.</p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="memorial">
+      <h2><span class="n">4</span>Ler o memorial</h2>
+      <p>O memorial é a conta inteira, na ordem em que foi feita. Ele vem dividido em seções numeradas,
+      e a última delas é sempre a das limitações.</p>
+      <table>
+        <tr><th style="width:26%">Seção</th><th>O que traz</th></tr>
+        <tr><td>Entradas consolidadas</td><td>O que a rotina entendeu dos seus dados, já convertido para as unidades de cálculo.</td></tr>
+        <tr><td>Etapas intermediárias</td><td>Cada grandeza derivada com a sua equação e o item de norma.</td></tr>
+        <tr><td>Verificações</td><td>Solicitante contra resistente, com a razão entre eles e o status.</td></tr>
+        <tr><td>Resultado</td><td>A grandeza dimensionante e <b>qual estado-limite governou</b>.</td></tr>
+        <tr><td>O que não resolve</td><td>As limitações declaradas da rotina. Esta seção não é enfeite.</td></tr>
+      </table>
+
+      <h3>Os status</h3>
+      <p><span class="st a">APROVADO</span> atende ao critério. &nbsp;
+         <span class="st r">REPROVADO</span> não atende — e aí vale a seção 6 deste manual. &nbsp;
+         <span class="st v">VERIFICAR</span> depende de uma informação que a rotina não tem e que você precisa confirmar.</p>
+
+      <div class="nota">
+        <div class="t">“Governa” é a informação mais útil da tela</div>
+        <p>Saber que a resistência é 160 kN importa menos do que saber que <i>quem</i> a limitou foi o
+        cisalhamento dos parafusos. É isso que diz onde mexer para ganhar capacidade — e onde mexer não
+        adianta nada.</p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="croqui">
+      <h2><span class="n">5</span>Ler o croqui</h2>
+      <p>O croqui existe por um motivo específico: <b>tabela de norma não diz de onde sai a distância</b>.
+      O mesmo símbolo muda de origem conforme a peça, e trocar uma origem pela outra muda o resultado
+      inteiro. O desenho mata essa ambiguidade.</p>
+      <ul>
+        <li>As cotas estão desenhadas <b>onde são medidas de verdade</b> — da borda do furo, não do centro;
+        da face da alma, não do eixo.</li>
+        <li>Quando um símbolo tem duas origens possíveis, as duas aparecem lado a lado e a adotada vem
+        destacada em azul.</li>
+        <li>O elemento crítico — o parafuso mais solicitado, o caminho de ruptura que governou — vem
+        marcado em vermelho.</li>
+        <li>O croqui é <b>esquemático</b>: as proporções servem à leitura, não à escala. O que vale é a
+        cota escrita.</li>
+      </ul>
+      <p>O rodapé do croqui repete o resultado e quem governou, para que o desenho funcione sozinho quando
+      for recortado para uma apresentação.</p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="minimos">
+      <h2><span class="n">6</span>Configuração mínima para aprovar</h2>
+      <p>Nas rotinas que recebem a solicitação, quando a verificação reprova aparece uma lista extra:
+      campo a campo, <b>o menor valor que faz a ligação passar</b> mantendo todo o resto como está.</p>
+      <table>
+        <tr><th style="width:12%">Marca</th><th>Leitura</th></tr>
+        <tr><td><b>✓</b></td><td>Mexer só neste campo já resolve. O valor mínimo vem escrito.</td></tr>
+        <tr><td><b>○</b></td><td>Ajuda, mas sozinho não basta. Vai ter de somar com outro.</td></tr>
+        <tr><td><b>–</b></td><td>Não adianta mexer aqui: o gargalo não depende deste campo.</td></tr>
+        <tr><td><b>◐</b></td><td>Melhora até certo ponto e depois piora — a variável não é monótona.</td></tr>
+        <tr><td><b>⚠</b></td><td>Aumentar <i>piora</i> nesta geometria.</td></tr>
+      </table>
+      <div class="nota av">
+        <div class="t">Cada linha é uma alternativa isolada</div>
+        <p>A lista não é uma receita a somar. Cada linha supõe que só aquele campo mudou. Se você alterar
+        dois ao mesmo tempo, refaça o cálculo e leia a lista de novo.</p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="pdf">
+      <h2><span class="n">7</span>O relatório em PDF</h2>
+      <p>O botão de gerar relatório monta um PDF com capa, memorial consolidado em tabela, croqui cotado e
+      as notas de norma. É o documento que vai para a pasta do projeto.</p>
+      <ul>
+        <li>O campo <b>TAG</b>, quando preenchido, acompanha o relatório inteiro — use a tag do equipamento
+        no fluxograma, e o arquivo deixa de ser anônimo.</li>
+        <li>Verificações reprovadas saem <b>destacadas em vermelho</b> na tabela; as que dependem de
+        confirmação, em amarelo. Um relatório com linha vermelha é um relatório que ainda não fechou.</li>
+        <li>O rodapé traz a versão da biblioteca que gerou o documento. Guarde-a: é o que permite reproduzir
+        o mesmo número meses depois.</li>
+      </ul>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="idioma">
+      <h2><span class="n">8</span>Idioma</h2>
+      <p>As bandeiras no topo alternam entre português e inglês. A navegação, os nomes dos equipamentos e os
+      resumos são traduzidos. <b>As folhas de cálculo seguem em português</b> — um aviso na tela diz isso
+      quando você troca para o inglês. A escolha fica guardada no navegador.</p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="licenca">
+      <h2><span class="n">9</span>Licença</h2>
+      <p>O acesso é por licença nominal com prazo de validade.</p>
+      <ol>
+        <li>Na tela de entrada, clique em <span class="sel">Ativar licença</span>.</li>
+        <li>Cole a chave que você recebeu e confirme.</li>
+        <li>A tela passa a mostrar o nome do licenciado e a data de validade.</li>
+        <li>Marcando <b>Abrir direto neste computador</b>, as próximas visitas entram sem passar pela tela.</li>
+      </ol>
+      <p>A chave fica guardada <b>no navegador em que foi ativada</b>. Trocar de computador, de navegador ou
+      limpar os dados do site exige ativar de novo — a mesma chave serve, enquanto estiver no prazo.</p>
+      <p>A partir de 30 dias do vencimento a tela passa a avisar, e no dia seguinte ao vencimento ela pede
+      renovação. Para renovar, fale com a ProjectARK pelo botão
+      <span class="sel">Comprar licença</span>.</p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="limites">
+      <h2><span class="n">10</span>Limites de uso</h2>
+      <p>Três coisas que convém ter claras antes de levar um número daqui para um projeto assinado:</p>
+      <ul>
+        <li><b>É pré-dimensionamento.</b> Serve para fechar um arranjo, pedir uma cotação, checar a ordem de
+        grandeza de um fornecedor e instruir o cálculo detalhado. Não é o cálculo detalhado.</li>
+        <li><b>Cada rotina declara o seu escopo.</b> O que não está na lista de verificações não foi
+        verificado — e a seção final do memorial diz exatamente o quê.</li>
+        <li><b>A responsabilidade técnica é de quem assina.</b> A biblioteca mostra a conta inteira
+        justamente para que ela possa ser conferida, não para substituir a conferência.</li>
+      </ul>
+      <p>Quando um exercício de referência existe para a rotina, o caso que abre por padrão é esse exercício,
+      e o resultado reproduz o manuscrito. É a forma mais rápida de você conferir que a rotina está sadia
+      antes de confiar nela.</p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section id="suporte">
+      <h2><span class="n">11</span>Suporte</h2>
+      <p>O botão <span class="sel">Suporte técnico</span>, no rodapé de qualquer tela, abre os canais de
+      contato.</p>
+      <div class="nota">
+        <div class="t">O que mandar junto</div>
+        <p>Diga <b>qual calculadora</b>, <b>os valores que você digitou</b> e <b>o que esperava</b>. Com
+        esses três itens a divergência é reproduzida aqui em minutos. Sem eles, a conversa começa por
+        perguntas que você já respondeu.</p>
+      </div>
+      <p>Divergência contra cálculo manual, memorial de aula ou software de terceiros é especialmente
+      bem-vinda: é assim que erro vira correção. Diga qual é a referência e qual o valor esperado.</p>
+    </section>
+
+  </main>
+</div>
+
+<footer>ProjectARK · Pré-dimensionamento de Equipamentos · Manual do usuário</footer>
+
+</body>
+</html>
