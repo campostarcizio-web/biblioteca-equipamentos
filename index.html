@@ -210,7 +210,7 @@
 
 /* ===================== PORTAL DE ENTRADA =====================
    Sobreposição de acesso. IMPORTANTE, e dito com todas as letras:
-   isto NÃO é segurança. O site é estático e servido pelo GitHub Pages,
+   isto NÃO é segurança. O site é estático, servido por hospedagem comum,
    sem servidor e sem sessão. A verificação roda no navegador do próprio
    usuário, e qualquer pessoa com o DevTools aberto passa por ela. Guardamos
    o hash SHA-256 em vez da senha em texto claro apenas para não expor uma
@@ -9094,10 +9094,10 @@ function carbonizacaoCalc(){
 /* ============================================================================
    FUNDAÇÃO — base geotécnica, materiais e capacidade
    ----------------------------------------------------------------------------
-   A fundação é dimensionada pelo PIOR APOIO e repetida. Isso não é preguiça de
-   projeto: com treze pilotis de um eletrocentro, a diferença de custo entre
-   padronizar e detalhar cada apoio é menor que o risco de trocar uma fôrma na
-   obra. O que precisa ser dito com todas as letras é que o pior caso vem de
+   A fundação é dimensionada pelo APOIO MAIS CARREGADO e repetida. Isso não é
+   preguiça de projeto: numa estrutura com treze pilotis — um eletrocentro, um
+   shelter, um suporte de equipamento — a diferença de custo entre padronizar e
+   detalhar cada apoio é menor que o risco de trocar uma fôrma na obra. O que precisa ser dito com todas as letras é que o pior caso vem de
    três lugares diferentes — a compressão máxima de um apoio, o cortante máximo
    de outro e o momento máximo de um terceiro — e a envoltória combina os três.
    É conservador por construção, e é assim que se padroniza.
@@ -9128,7 +9128,7 @@ var FD_SOLO_ORD=["areia","silte","argila","aterro"];
 var FD_EST={
   helice:{n:"Hélice contínua monitorada",F1:3.0,F2:6.0,alfaD:0.30,betaD:1.00,
     D:[300,350,400,500,600,700,800,1000],Lmax:24,
-    obs:"Executada com monitoração de torque e pressão de concretagem, o que dá rastreabilidade a cada estaca. Exige equipamento de grande porte e acesso — para treze apoios de eletrocentro, a mobilização costuma pesar mais que o serviço."},
+    obs:"Executada com monitoração de torque e pressão de concretagem, o que dá rastreabilidade a cada estaca. Exige equipamento de grande porte e acesso — numa obra de poucos apoios, a mobilização costuma pesar mais que o serviço."},
   premold:{n:"Pré-moldada de concreto cravada",F1:1.75,F2:3.5,alfaD:1.00,betaD:1.00,
     D:[200,250,300,350,400,500],Lmax:18,
     obs:"Capacidade verificada na própria cravação pela nega e pelo repique, que é a única fundação que se autoverifica. Gera vibração e ruído, o que restringe o uso perto de equipamento elétrico sensível já instalado."},
@@ -13141,7 +13141,7 @@ function excCroqui(G){
 
 const CALCS={
   fundacao:{
-    titulo:"Fundação de eletrocentro — sapata, bloco sobre estacas e tubulão pelo pior apoio",
+    titulo:"Fundação pelo apoio mais carregado — sapata, bloco sobre estacas e tubulão",
     referencia:"Dimensionamento pela envoltória do pior apoio, com as três soluções calculadas sobre os mesmos dados e comparadas ao final. Tensão admissível do solo estimada por correlação com o NSPT ou informada por laudo. Distribuição de pressões na base com excentricidade, incluindo contato parcial quando a resultante sai do núcleo central, e limite de descolamento de um terço da base. Sapata verificada como rígida pela ABNT NBR 6118 22.6.1 e armada pelo método das bielas do item 22.6.4.1, com armadura mínima de 0,15 % e ancoragem por aderência. Estabilidade ao tombamento e ao deslizamento com fatores de segurança de 1,5 da NBR 6122, contando apenas a carga permanente como estabilizante. Recalque imediato pela teoria da elasticidade com módulo correlacionado ao NSPT. Capacidade de estaca por Aoki-Velloso (1975) ou Décourt-Quaresma (1978) com fator de segurança global 2,0, e bloco de coroamento pelo método das bielas de Blévot. Tubulão com fuste limitado a 5 MPa, diâmetro mínimo de acesso de 0,70 m e base com talude a 60°. Chumbadores verificados à tração e ao cisalhamento com interação quadrática, e ancoragem governada pelo cone de arrancamento do concreto. ABNT NBR 6122, NBR 6118, NBR 6484, NBR 8681, NBR 8800 e NBR 16903; NR-18 para a segurança da escavação.",
     campos:[
       {tipo:"head",label:"Solicitações do pior apoio — envoltória do plano de cargas"},
@@ -24164,7 +24164,7 @@ fetch("equipamentos.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.json()).th
   setLang(LANG);
   $("#foot").textContent="ProjectARK · Pré-dimensionamento de Equipamentos · v"+d.meta.versao;
   buildMenu();render();
-}).catch(()=>{$("#grid").innerHTML='<p style="color:#b33">Erro ao carregar equipamentos.json — abra via servidor (GitHub Pages).</p>';});
+}).catch(()=>{$("#grid").innerHTML='<p style="color:#b33">Erro ao carregar equipamentos.json — a página precisa ser aberta por um servidor web.</p>';});
 </script>
 </body>
 </html>
