@@ -10389,7 +10389,11 @@ function Desenho(w,h){
 }
 
 /* ---------------------------------------------------------------- SVG (tela) */
+var SVG_SEQ=0;   /* ids de clipPath unicos: dois croquis na mesma pagina com
+                    id repetido fazem o navegador usar o primeiro recorte nos
+                    dois, e a hachura do segundo vaza para fora do retangulo. */
 function svgDe(D,larguraCSS){
+  var UID="c"+(++SVG_SEQ)+"_";
   function rgb(c){ return "rgb("+c[0]+","+c[1]+","+c[2]+")"; }
   function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
   var K=4;                         /* fator de ampliação: o SVG usa viewBox próprio */
@@ -10448,8 +10452,8 @@ function svgDe(D,larguraCSS){
              (o.tr?' stroke-dasharray="'+(o.tr*K)+','+(o.tr*K)+'"':'')+'/>');
     } else if(o.t==="hach"){
       var j,n=Math.floor((o.w+o.h)/o.p);
-      p.push('<clipPath id="cp'+i+'"><rect x="'+(o.x*K)+'" y="'+(o.y*K)+'" width="'+(o.w*K)+
-             '" height="'+(o.h*K)+'"/></clipPath><g clip-path="url(#cp'+i+')">');
+      p.push('<clipPath id="'+UID+i+'"><rect x="'+(o.x*K)+'" y="'+(o.y*K)+'" width="'+(o.w*K)+
+             '" height="'+(o.h*K)+'"/></clipPath><g clip-path="url(#'+UID+i+')">');
       for(j=0;j<=n;j++){
         var xx=o.x+j*o.p-o.h;
         p.push('<line x1="'+(xx*K)+'" y1="'+((o.y+o.h)*K)+'" x2="'+((xx+o.h)*K)+'" y2="'+(o.y*K)+
@@ -13136,6 +13140,839 @@ function excCroqui(G){
         (G.temCarga ? ("   ·   Psd/Rd = " + G.rG.toFixed(3).replace(".", ",") +
         (G.okGeral ? "   APROVADO" : "   REPROVADO")) : ""),
         {c:CT, fs:7.2, al:"center", b:true});
+  return D;
+}
+
+/* ============================================================================
+   SOLDA — resistência de filete e de chanfro
+   ----------------------------------------------------------------------------
+   ABNT NBR 8800:2024, item 6.2. Devolve a garganta efetiva, a resistência de
+   cálculo pelos DOIS caminhos — metal da solda e metal base —, qual deles
+   governa, a resistência por centímetro de cordão, e a perna e o comprimento
+   necessários para uma força dada.
+
+   Três coisas que esta calculadora faz de propósito, e que distinguem o
+   resultado de uma conta de guardanapo:
+
+   1. Os DOIS caminhos sempre, mesmo quando um deles é obviamente folgado. A
+      solda de filete tem duas rupturas possíveis — cisalhamento da garganta do
+      metal depositado e escoamento do metal base na face de fusão — e qual
+      governa depende do PAR eletrodo/aço, não de cada um isolado. Em A36 com
+      E60 governa a solda por pouco (13,04 contra 13,63); troque para E70 e
+      passa a governar o metal base (13,63 contra 15,24), e o eletrodo mais
+      forte não compra nada. É a inversão que mais aparece na prática.
+
+   2. Os coeficientes por centímetro de PERNA, tabelados. Porque a resistência
+      do filete é linear em dw, a razão qw/qMB não depende da perna: dá para
+      decidir o par de materiais antes de escolher a geometria.
+
+   3. O comprimento EFETIVO, não o desenhado. Filete curto perde 75 % da
+      resistência; filete longo perde progressivamente a partir de 100·dw e
+      satura em 180·dw, de modo que existe um comprimento acima do qual
+      alongar o cordão não adiciona nada. A calculadora encontra esse teto e
+      diz quando ele foi atingido.
+
+   O que ela NÃO faz: solicitação excêntrica no grupo de cordões (torção no
+   plano, momento fora do plano, caso geral com as três componentes de τ) tem
+   calculadora própria. Aqui a força é suposta centrada no conjunto de cordões.
+   ========================================================================== */
+
+/* Tabela A.4 da NBR 8800:2024 — fw do metal da solda, em kN/cm2.
+   fyMax/tMax = faixa de metal base para a qual a classe é indicada
+   (compatibilidade eletrodo × metal base).                                  */
+var SD_ELET=[
+ {v:"E60",  t:"E60XX — classe 6",        fw:41.5, fyMax:25.0, tMax:19,  fonte:"Tabela A.4"},
+ {v:"E70",  t:"E70XX — classe 7",        fw:48.5, fyMax:38.0, tMax:1e9, fonte:"Tabela A.4"},
+ {v:"E80",  t:"E80XX — classe 8",        fw:55.0, fyMax:45.0, tMax:1e9, fonte:"Tabela A.4"},
+ {v:"OUTRO",t:"Outro — informar fw",     fw:null, fyMax:1e9,  tMax:1e9, fonte:"informado"}
+];
+function sdElet(v){ for(var i=0;i<SD_ELET.length;i++) if(SD_ELET[i].v===v) return SD_ELET[i]; return SD_ELET[0]; }
+
+/* Acos estruturais usuais. fy e fu em kN/cm2. */
+var SD_ACO=[
+ {v:"A36",  t:"ASTM A36 / MR250",           fy:25.0, fu:40.0},
+ {v:"A572", t:"ASTM A572 Gr.50 / AR350",    fy:34.5, fu:45.0},
+ {v:"A588", t:"ASTM A588 / AR350 COR",      fy:34.5, fu:48.5},
+ {v:"OUTRO",t:"Outro — informar fy e fu",   fy:null, fu:null}
+];
+function sdAco(v){ for(var i=0;i<SD_ACO.length;i++) if(SD_ACO[i].v===v) return SD_ACO[i]; return SD_ACO[0]; }
+
+/* Tabela 11 — PERNA MÍNIMA de solda de filete, em mm, por espessura em mm.
+   Existe por razão metalúrgica, não de resistência: perna pequena junto a
+   chapa grossa esfria rápido demais e trinca.
+
+   QUAL espessura manda é ponto controverso, e a calculadora deixa escolher:
+
+   - Parte MENOS espessa. É o que o material de referência usa: no exercício
+     de solda excêntrica, cantoneira de 6,4 mm soldada a alma de 6,1 mm, ele
+     adota perna mínima de 3 mm — valor que só sai pela chapa de 6,1 mm, já
+     que 6,4 mm cairia na faixa de 5 mm. É também o cabeçalho reproduzido em
+     artigo recente ("menor espessura do metal-base na junta") e a convenção
+     que o AISC passou a adotar em 2010. É o PADRÃO desta calculadora, por
+     seguir a referência.
+
+   - Parte MAIS espessa. É o que material didático anterior à NBR 8800:2008
+     aplica em exemplo resolvido (manual IBS/CBCA: "a espessura mínima para a
+     solda de filete será função da chapa mais espessa"), e é a leitura
+     coerente com a razão metalúrgica, porque o dissipador de calor é a peça
+     grossa. Dá sempre perna mínima maior ou igual, então é a conservadora.
+
+   As duas estão em uso. Quando divergem, o memorial mostra os dois valores e
+   diz qual foi adotado, em vez de esconder a escolha.                      */
+function sdPernaMin(t){ if(t<=6.3) return 3; if(t<=12.5) return 5; if(t<=19) return 6; return 8; }
+
+/* Tabela 10 — GARGANTA EFETIVA MÍNIMA de penetração parcial, em mm, pela
+   espessura da parte MENOS espessa da junta.                                */
+function sdGargMin(t){
+  if(t<=6.3) return 3;  if(t<=12.5) return 5;  if(t<=19) return 6;
+  if(t<=37.5) return 8; if(t<=57) return 10;   if(t<=150) return 13; return 16;
+}
+
+/* Comprimento efetivo de um filete, em mm, a partir do comprimento desenhado.
+   Três regimes, e eles se encaixam sem salto: em 100·dw o beta vale 1,0 e em
+   300·dw vale 0,6, que multiplicado por 300·dw dá exatamente 180·dw.        */
+function sdLwEf(lw,dw){
+  if(!(dw>0)) return {lwef:lw, regime:"—", beta:1};
+  var lmin=Math.max(4*dw,40);
+  if(lw<lmin)      return {lwef:0.25*lw, regime:"CURTO",   beta:0.25, lmin:lmin};
+  if(lw>300*dw)    return {lwef:180*dw,  regime:"SATURADO",beta:180*dw/lw, lmin:lmin};
+  if(lw>100*dw){
+    var b=1.2-0.002*(lw/dw); if(b>1)b=1; if(b<0.6)b=0.6;
+    return {lwef:b*lw, regime:"LONGO", beta:b, lmin:lmin};
+  }
+  return {lwef:lw, regime:"PLENO", beta:1, lmin:lmin};
+}
+/* Inversão de sdLwEf: menor lw desenhado que entrega lwef pedido. lwef é
+   não-decrescente em lw e satura em 180·dw, então bissecção resolve e o teto
+   é detectável.                                                             */
+function sdLwNec(lwefAlvo,dw){
+  if(!(dw>0)||!(lwefAlvo>0)) return null;
+  if(lwefAlvo>180*dw+1e-9) return null;          /* acima do teto: impossível */
+  var a=1e-4, b=300*dw, i, m;
+  for(i=0;i<80;i++){ m=(a+b)/2; if(sdLwEf(m,dw).lwef<lwefAlvo) a=m; else b=m; }
+  return b;
+}
+
+function soldaCalc(){
+  var GA1=1.10, GA2=1.35, GW1=1.25, GW2=1.35;
+
+  /* ===================== 1. ENTRADAS ===================== */
+  var tipo  = selv("sdTipo","FILETE");            /* FILETE | PARCIAL | TOTAL  */
+  var proc  = selv("sdProc","ER");                /* ER | AS                   */
+  var eletV = selv("sdElet","E70"), ELE=sdElet(eletV);
+  var acoV  = selv("sdAco","A36"),  ACO=sdAco(acoV);
+  var fwIn  = num("sdFw");   if(!isFinite(fwIn)||fwIn<=0) fwIn=0;
+  var fyIn  = num("sdFy");   if(!isFinite(fyIn)||fyIn<=0) fyIn=0;
+  var fuIn  = num("sdFu");   if(!isFinite(fuIn)||fuIn<=0) fuIn=0;
+
+  var dw    = num("sdDw");                        /* perna, mm               */
+  var dw2   = num("sdDw2");  if(!isFinite(dw2)||dw2<=0) dw2=0;   /* 0 = iguais */
+  var y     = num("sdY");                         /* preparação, mm          */
+  var chanf = selv("sdChanf","V45");              /* V60 | V45 | JU          */
+  var lw    = num("sdLw");                        /* por cordão, mm          */
+  var nc    = num("sdNcord");
+  var t1    = num("sdT1"), t2=num("sdT2");        /* mm                      */
+  var tBor  = num("sdTborda"); if(!isFinite(tBor)||tBor<0) tBor=0;
+  var conv  = selv("sdConv","FINA");              /* FINA | GROSSA           */
+  var solic = selv("sdSolic","CIS");              /* CIS | NORM              */
+  var teta  = num("sdTeta");  if(!isFinite(teta)) teta=0;
+  var ganho = selv("sdGanho","NAO");
+  var Fsd   = num("sdFsd");   if(!isFinite(Fsd)||Fsd<0) Fsd=0;
+
+  if(!isFinite(nc)||nc<=0) nc=1; nc=Math.round(nc);
+
+  var req=[{id:"sdLw",v:lw,gt:0,lt:100000},{id:"sdNcord",v:nc,gt:0,lt:101},
+           {id:"sdT1",v:t1,gt:0,lt:600},{id:"sdT2",v:t2,gt:0,lt:600},
+           {id:"sdTeta",v:teta,min:0,max:90}];
+  if(tipo==="FILETE"){ req.push({id:"sdDw",v:dw,gt:0,lt:100});
+    if(dw2>0) req.push({id:"sdDw2",v:dw2,gt:0,lt:100}); }
+  if(tipo==="PARCIAL") req.push({id:"sdY",v:y,gt:0,lt:300});
+  if(!reqOK(req)) return null;
+
+  var fw=(eletV==="OUTRO")?fwIn:ELE.fw;
+  var fy=(acoV==="OUTRO")?fyIn:ACO.fy;
+  var fu=(acoV==="OUTRO")?fuIn:ACO.fu;
+  if(eletV==="OUTRO"&&!reqOK([{id:"sdFw",v:fwIn,gt:0,lt:200}])) return null;
+  if(acoV==="OUTRO"&&!reqOK([{id:"sdFy",v:fyIn,gt:0,lt:200},{id:"sdFu",v:fuIn,gt:0,lt:250}])) return null;
+  if(acoV==="OUTRO"&&!reqOK([{id:"sdFu",v:fuIn,gt:fyIn-1e-9}])) return null;
+  if(tipo!=="FILETE") { dw=0; dw2=0; }
+
+  var tFina=Math.min(t1,t2), tGrossa=Math.max(t1,t2);
+
+  /* ===================== 2. GARGANTA EFETIVA ===================== */
+  /* É a dimensão que entra em TODA resistência do metal depositado, e é a
+     primeira coisa que se erra: a perna é o que se mede com o gabarito, a
+     garganta é o que resiste, e no filete de pernas iguais ela é 29 % menor. */
+  var awmm, awEq, awNota="";
+  var pernasIguais=(dw2<=0||Math.abs(dw2-dw)<1e-9);
+  if(tipo==="FILETE"){
+    if(proc==="AS"){
+      awmm = (dw<=10)? dw : (dw+3);
+      awEq = (dw<=10)? "aw = dw  (arco submerso, dw ≤ 10 mm)" : "aw = dw + 3 mm  (arco submerso, dw > 10 mm)";
+      awNota="o arco submerso penetra na raiz, e a norma reconhece isso dispensando o 0,707";
+      if(!pernasIguais){ awmm=dw*dw2/Math.sqrt(dw*dw+dw2*dw2); awEq="aw = dw1·dw2/√(dw1²+dw2²)"; awNota="pernas desiguais: o 0,707 e a regra do arco submerso não se aplicam"; }
+    } else if(pernasIguais){
+      awmm = 0.707*dw;  awEq="aw = 0,707·dw  (pernas iguais)";
+      awNota="0,707 = sen 45°, a altura do triângulo retângulo isósceles medida do vértice à hipotenusa";
+    } else {
+      awmm = dw*dw2/Math.sqrt(dw*dw+dw2*dw2); awEq="aw = dw1·dw2/√(dw1²+dw2²)";
+      awNota="pernas desiguais: a garganta é a altura do triângulo retângulo de cateto dw1 e dw2";
+    }
+  } else if(tipo==="PARCIAL"){
+    if(chanf==="V45"){ awmm=y-3; awEq="aw = y − 3 mm  (chanfro V ou bisel, 45° ≤ α < 60°)";
+      awNota="o desconto de 3 mm paga a raiz que o eletrodo não alcança quando o chanfro fecha abaixo de 60°"; }
+    else if(chanf==="V60"){ awmm=y; awEq="aw = y  (chanfro V ou bisel, α ≥ 60°)";
+      awNota="acima de 60° o acesso é pleno e a garganta vale a profundidade preparada"; }
+    else { awmm=y; awEq="aw = y  (chanfro J ou U)";
+      awNota="o raio no fundo do chanfro J e U dá acesso à raiz, e não há desconto"; }
+  } else {
+    awmm=tFina; awEq="aw = espessura da parte MENOS espessa";
+    awNota="na penetração total a solda atravessa a junta e a garganta é a própria chapa";
+  }
+  /* Verificação de consistência física: não se prepara chanfro mais profundo
+     que a chapa. A colisão de texto no croqui foi o que denunciou isto — o
+     desenho mostrava a solda furando a chapa, e a conta aceitava calada.   */
+  var okProf = (tipo!=="PARCIAL") || (y<=tFina+1e-9);
+  var okAwT  = (awmm<=tFina+1e-9) || tipo==="FILETE";
+  if(!(awmm>0)){
+    CALC_ERRO = (tipo==="PARCIAL")
+      ? ("A preparação y = "+y.toFixed(1).replace(".",",")+" mm com este chanfro dá garganta efetiva "+
+         awmm.toFixed(1).replace(".",",")+" mm, que é nula ou negativa. Com chanfro de 45° a norma desconta 3 mm da preparação, então y precisa ser maior que 3 mm.")
+      : "A garganta efetiva resultou nula ou negativa. Reveja a perna e as espessuras.";
+    return null;
+  }
+  var aw=awmm/10;                                   /* cm */
+
+  /* ===================== 3. COMPRIMENTO EFETIVO ===================== */
+  /* Só o filete tem a redução por comprimento. Em chanfro a solda atravessa
+     a junta e a distribuição de tensão ao longo do cordão não tem o gradiente
+     que justifica o corte.                                                  */
+  var LE = (tipo==="FILETE")? sdLwEf(lw,dw) : {lwef:lw,regime:"—",beta:1,lmin:null};
+  var lwefmm=LE.lwef, lwef=lwefmm/10, lwcm=lw/10;
+  var lwTotal=lw*nc, lwefTotal=lwefmm*nc;
+
+  /* ===================== 4. ÁREAS ===================== */
+  /* Aw  = garganta × comprimento efetivo — a seção do metal depositado.
+     AMB = face de fusão × comprimento efetivo — a seção do metal base que
+           rompe junto ao cordão. No FILETE a face de fusão é a PERNA, não a
+           espessura da chapa: é o que o material de referência usa, e é o que
+           produz os coeficientes 13,63·dw e 18,82·dw.                       */
+  var tMB, tMBeq;
+  if(tipo==="FILETE"){
+    tMB = (pernasIguais? dw : Math.min(dw,dw2))/10;
+    tMBeq = pernasIguais? "face de fusão = perna dw" : "face de fusão = MENOR das duas pernas (conservador)";
+  } else { tMB = aw; tMBeq = "seção fundida = garganta efetiva aw"; }
+
+  var Aw1  = aw*lwef;                               /* cm2, por cordão */
+  var AMB1 = tMB*lwef;
+  var AwT  = Aw1*nc, AMBT=AMB1*nc;
+
+  /* ===================== 5. RESISTÊNCIAS ===================== */
+  /* O ganho por ângulo do item 6.2.5.2.a vale só para o metal da solda e só
+     para filete: o metal base não ganha nada por a força ser transversal.   */
+  var sen=Math.sin(teta*Math.PI/180);
+  var fGanho=1, ganhoOn=(ganho==="SIM"&&tipo==="FILETE"&&teta>0);
+  if(ganhoOn) fGanho=1+0.5*Math.pow(sen,1.5);
+
+  var normal=(tipo!=="FILETE"&&solic==="NORM");
+  var Rw=null, Rmb=null, Rmbr=null, eqW="", eqMB="", eqMBr="";
+  var gwUsado=GW2;
+
+  if(tipo==="FILETE"){
+    Rw  = 0.60*AwT*fw/GW2*fGanho;
+    eqW = "Fw,Rd = 0,60·Aw·fw/γw2"+(ganhoOn?" ·(1 + 0,5·sen^1,5 θ)":"");
+    Rmb = 0.60*AMBT*fy/GA1;
+    eqMB= "FMB,Rd = 0,60·AMB·fy/γa1";
+  } else if(tipo==="PARCIAL"){
+    if(normal){ gwUsado=GW1; Rw=0.60*AwT*fw/GW1; eqW="Fw,Rd = 0,60·Aw·fw/γw1";
+                Rmb=AMBT*fy/GA1; eqMB="FMB,Rd = AMB·fy/γa1"; }
+    else      { gwUsado=GW2; Rw=0.60*AwT*fw/GW2; eqW="Fw,Rd = 0,60·Aw·fw/γw2";
+                Rmb=0.60*AMBT*fy/GA1; eqMB="FMB,Rd = 0,60·AMB·fy/γa1"; }
+  } else {
+    /* Penetração total: a norma dispensa a verificação do metal da solda,
+       porque o eletrodo compatível tem resistência igual ou maior que a do
+       metal base sobre a seção inteira. Sobra o metal base, nos dois
+       estados-limite.                                                       */
+    if(normal){ Rmb=AMBT*fy/GA1;      eqMB="FMB,Rd = AMB·fy/γa1  (escoamento)";
+                Rmbr=AMBT*fu/GA2;     eqMBr="FMB,Rd = AMB·fu/γa2  (ruptura)"; }
+    else      { Rmb=0.60*AMBT*fy/GA1; eqMB="FMB,Rd = 0,60·AMB·fy/γa1  (escoamento)";
+                Rmbr=0.60*AMBT*fu/GA2;eqMBr="FMB,Rd = 0,60·AMB·fu/γa2  (ruptura)"; }
+  }
+
+  /* Cisalhamento da CHAPA junto ao cordão — verificação ADICIONAL, fora do
+     exercício de referência. Um filete de perna 8 mm numa chapa de 6 mm tem
+     face de fusão maior que a espessura que vai resistir; quando isso
+     acontece a chapa governa e o cálculo pela perna fica otimista.          */
+  var RchEsc=null, RchRup=null, chapaGoverna=false;
+  if(tipo==="FILETE"){
+    RchEsc = 0.60*(tFina/10)*lwef*nc*fy/GA1;
+    RchRup = 0.60*(tFina/10)*lwef*nc*fu/GA2;
+    chapaGoverna = (Math.min(RchEsc,RchRup) < Math.min(Rw,Rmb)-1e-9);
+  }
+
+  /* Resistência adotada e quem governa */
+  var CAND=[];
+  if(Rw!==null)   CAND.push({n:"metal da solda",    R:Rw,   eq:eqW});
+  if(Rmb!==null)  CAND.push({n:"metal base",        R:Rmb,  eq:eqMB});
+  if(Rmbr!==null) CAND.push({n:"ruptura do metal base", R:Rmbr, eq:eqMBr});
+  var Rd=Infinity, gov="—", govEq="";
+  for(var i=0;i<CAND.length;i++) if(CAND[i].R<Rd){ Rd=CAND[i].R; gov=CAND[i].n; govEq=CAND[i].eq; }
+  if(!isFinite(Rd)) Rd=0;
+
+  /* ===================== 6. COEFICIENTES POR CENTÍMETRO ===================== */
+  /* Para o filete isto é a tabela que decide o par de materiais, porque as
+     duas resistências são lineares em dw e a razão entre elas não depende da
+     perna. Em kN/cm de cordão por cm de perna.                              */
+  var cw=0.60*0.707*fw/GW2, cmb=0.60*fy/GA1;
+  var cGov=Math.min(cw,cmb), cQuem=(cw<=cmb)?"metal da solda":"metal base";
+  var tauwRd=0.60*fw/GW2;                 /* tensão resistente na garganta */
+  var tauMBRd=0.60*fy/GA1;
+  var qSolda = (tipo==="FILETE")
+      ? (cGov*(pernasIguais?dw:Math.min(dw,dw2))/10)   /* kN/cm de cordão */
+      : (Rd/(lwefTotal/10||1));
+  /* Com processo de arco submerso ou pernas desiguais o 0,707 muda, e aí o
+     coeficiente tabelado deixa de valer — a conta cheia acima continua certa. */
+  var coefValido=(tipo==="FILETE"&&proc==="ER"&&pernasIguais);
+
+  var TABC=[];
+  for(i=0;i<SD_ELET.length;i++){
+    var E2=SD_ELET[i]; if(E2.fw===null) continue;
+    for(var j=0;j<SD_ACO.length;j++){
+      var A2=SD_ACO[j]; if(A2.fy===null) continue;
+      var c1=0.60*0.707*E2.fw/GW2, c2=0.60*A2.fy/GA1;
+      TABC.push({el:E2.t.replace(/ —.*/,""), ac:A2.t.replace(/ \/.*/,""),
+                 cw:c1, cmb:c2, cgov:Math.min(c1,c2), quem:(c1<=c2)?"solda":"base",
+                 compat:(A2.fy<=E2.fyMax+1e-9),
+                 sel:(E2.v===eletV&&A2.v===acoV)});
+    }
+  }
+
+  /* ===================== 7. MÍNIMOS E MÁXIMOS ===================== */
+  var tConv = (conv==="GROSSA")? tGrossa : tFina;
+  var dwMinG=sdPernaMin(tGrossa), dwMinF=sdPernaMin(tFina), dwMin=sdPernaMin(tConv);
+  var convDiverge=(dwMinG!==dwMinF);
+  var dwMax=null, dwMaxQuem="";
+  if(tBor>0){ dwMax = (tBor<6.35)? tBor : (tBor-1.5);
+              dwMaxQuem = (tBor<6.35)? "t < 6,35 mm → dw,máx = t" : "t ≥ 6,35 mm → dw,máx = t − 1,5 mm"; }
+  var awMin=sdGargMin(tFina);
+
+  var okDwMin = (tipo!=="FILETE") || (dw>=dwMin-1e-9);
+  var okDwMax = (tipo!=="FILETE") || (dwMax===null) || (dw<=dwMax+1e-9);
+  var okAwMin = (tipo!=="PARCIAL") || (awmm>=awMin-1e-9);
+  var okLwMin = (tipo!=="FILETE") || (LE.regime!=="CURTO");
+
+  /* Compatibilidade eletrodo × metal base */
+  var compOK = (fy<=ELE.fyMax+1e-9) && (tGrossa<=ELE.tMax+1e-9);
+  var compSobra = (eletV!=="OUTRO") && compOK && (eletV!=="E60") &&
+                  (fy<=sdElet("E60").fyMax+1e-9) && (tGrossa<=sdElet("E60").tMax+1e-9);
+
+  /* ===================== 8. DIMENSIONAMENTO ===================== */
+  /* Invertendo as mesmas equações: dada a força, a perna necessária e o
+     comprimento necessário. É o que o usuário quer quando reprova.          */
+  var temCarga=(Fsd>0);
+  var rG=(Rd>0)? Fsd/Rd : 0;
+  var okGeral = temCarga ? (rG<=1.0) : true;
+  var okTudo = okGeral && okDwMin && okDwMax && okAwMin && okLwMin && compOK &&
+               okProf && okAwT && (tipo!=="FILETE" || !chapaGoverna);
+
+  var dwNec=null, dwNecCom=null, lwNec=null, lwNecCom=null, ncNec=null, tetoAviso=null;
+  if(temCarga){
+    if(tipo==="FILETE"){
+      /* perna necessária mantendo lw e nc. lwef depende de dw, então itera. */
+      var d, dOk=null;
+      for(d=0.5; d<=30.0001; d+=0.5){
+        var le=sdLwEf(lw,d).lwef/10;
+        var cg=Math.min(0.60*0.707*fw/GW2, 0.60*fy/GA1);
+        var Rt=cg*(d/10)*le*nc;
+        var Rc=0.60*(tFina/10)*le*nc*Math.min(fy/GA1, fu/GA2*(GA1/GA1));
+        Rc=Math.min(0.60*(tFina/10)*le*nc*fy/GA1, 0.60*(tFina/10)*le*nc*fu/GA2);
+        if(Math.min(Rt,Rc)>=Fsd-1e-9){ dOk=d; break; }
+      }
+      dwNec=dOk;
+      dwNecCom = (dOk===null)? null : Math.max(dOk, dwMin);
+      /* comprimento necessário mantendo dw e nc */
+      var cgov=Math.min(0.60*0.707*fw/GW2, 0.60*fy/GA1)*(dw/10);          /* kN/cm */
+      var ccha=0.60*(tFina/10)*Math.min(fy/GA1, fu/GA2);
+      var cUse=Math.min(cgov,ccha);
+      if(cUse>0){
+        var lwefNecTot=Fsd/cUse*10;                                        /* mm, total */
+        var lwefNec1=lwefNecTot/nc;
+        lwNec=sdLwNec(lwefNec1,dw);
+        if(lwNec===null){
+          ncNec=Math.ceil(lwefNecTot/(180*dw));
+          tetoAviso="o comprimento efetivo de um filete satura em 180·dw = "+
+                    (180*dw).toFixed(0)+" mm; alongar o cordão além disso não adiciona resistência";
+        } else {
+          lwNecCom=Math.max(lwNec, Math.max(4*dw,40));
+        }
+      }
+    } else {
+      /* chanfro: tudo linear em lw, sem redução */
+      var cPorCm=(lwefTotal>0)? Rd/(lwefTotal/10) : 0;
+      if(cPorCm>0){ lwNec=Fsd/cPorCm*10/nc; lwNecCom=lwNec; }
+      if(tipo==="PARCIAL"){
+        /* garganta necessária mantendo lw e nc */
+        var kW=(normal?0.60*fw/GW1:0.60*fw/GW2), kB=(normal?fy/GA1:0.60*fy/GA1);
+        var kk=Math.min(kW,kB);
+        var awNecCm=(kk>0&&lwefTotal>0)? Fsd/(kk*lwefTotal/10) : 0;
+        dwNec=awNecCm*10;                  /* aqui dwNec guarda a GARGANTA necessária */
+        dwNecCom=Math.max(dwNec,awMin);
+      }
+    }
+  }
+
+  /* ===================== 9. MEMORIAL ===================== */
+  function vt(x,d){
+    if(x===null||x===undefined||!isFinite(x)) return "—";
+    var t=x.toFixed(d===undefined?2:d),pt=t.split("."),ii=pt[0],sg="";
+    if(ii.charAt(0)==="-"){sg="-";ii=ii.slice(1);}
+    ii=ii.replace(/\B(?=(\d{3})+(?!\d))/g,".");
+    return sg+ii+(pt[1]?(","+pt[1]):"");
+  }
+  function st(ok){ return ok?"APROVADO":"REPROVADO"; }
+  var TIPOT={FILETE:"Solda de FILETE",PARCIAL:"Chanfro de PENETRAÇÃO PARCIAL",TOTAL:"Chanfro de PENETRAÇÃO TOTAL"}[tipo];
+  var SOLT = normal? "tensões NORMAIS à garganta (tração ou compressão)" : "CISALHAMENTO na garganta";
+
+  var MEM=[
+   ["1","Tipo de solda e processo",TIPOT,
+      (proc==="AS"?"arco submerso":"eletrodo revestido, MIG/MAG ou arame tubular")+
+      "   ·   "+nc+" cordão(ões) de "+vt(lw,1)+" mm","—","—"],
+   ["1","Metal da solda","Tabela A.4",ELE.t.replace(/ —.*/,"")+"   ·   fw = "+vt(fw,1)+" kN/cm²",
+      (eletV==="OUTRO")?"fw informado":"valor de tabela","—"],
+   ["1","Metal base","Tabela A.3",(acoV==="OUTRO"?"informado":ACO.t)+"   ·   fy = "+vt(fy,2)+"   ·   fu = "+vt(fu,2)+" kN/cm²",
+      "chapas de "+vt(t1,1)+" e "+vt(t2,1)+" mm","—"],
+   ["1","Compatibilidade eletrodo × metal base","Tabela 10.5 da referência",
+      "classe "+ELE.t.replace(/E(\d)0XX.*/,"$1")+" para fy = "+vt(fy*10,0)+" MPa"+
+      ((ELE.tMax<1e8)?(" e t = "+vt(tGrossa,1)+" mm"):""),
+      (ELE.fyMax<1e8)?("limite da classe: fy ≤ "+vt(ELE.fyMax*10,0)+" MPa"+((ELE.tMax<1e8)?(" e t ≤ "+vt(ELE.tMax,1)+" mm"):"")):"sem limite declarado",
+      compOK?"APROVADO":"REPROVADO"],
+   ["2","GARGANTA EFETIVA",awEq,"aw = "+vt(awmm,2)+" mm = "+vt(aw,4)+" cm",awNota,"—"]
+  ];
+  if(tipo==="FILETE"){
+    MEM.push(["2","Perna mínima","Tabela 11, chapa mais "+(conv==="GROSSA"?"grossa":"fina")+" = "+vt(tConv,1)+" mm",
+      "dw = "+vt(dw,1)+" mm","dw ≥ "+vt(dwMin,1)+" mm"+
+      (convDiverge?("   ·   pela outra convenção seria "+vt(conv==="GROSSA"?dwMinF:dwMinG,1)+" mm"):""),
+      okDwMin?"APROVADO":"REPROVADO"]);
+    if(dwMax!==null) MEM.push(["2","Perna máxima na borda",dwMaxQuem,
+      "dw = "+vt(dw,1)+" mm","dw ≤ "+vt(dwMax,1)+" mm (borda de "+vt(tBor,1)+" mm)",okDwMax?"APROVADO":"REPROVADO"]);
+    MEM.push(["3","COMPRIMENTO EFETIVO","regime "+LE.regime+(LE.beta!==1?("  ·  β = "+vt(LE.beta,3)):""),
+      "lw,ef = "+vt(lwefmm,1)+" mm por cordão  ("+vt(lwefTotal,1)+" mm no total)",
+      "lw ≥ máx(4·dw ; 40 mm) = "+vt(LE.lmin,1)+" mm   ·   corte acima de 100·dw",
+      okLwMin?"APROVADO":"REPROVADO"]);
+  } else if(tipo==="PARCIAL"){
+    MEM.push(["2","Garganta mínima","Tabela 10, chapa menos espessa = "+vt(tFina,1)+" mm",
+      "aw = "+vt(awmm,2)+" mm","aw ≥ "+vt(awMin,1)+" mm",okAwMin?"APROVADO":"REPROVADO"]);
+    MEM.push(["2","Profundidade contra a espessura","consistência física da preparação",
+      "y = "+vt(y,1)+" mm na chapa de "+vt(tFina,1)+" mm","y ≤ espessura da parte menos espessa",
+      okProf?"APROVADO":"REPROVADO"]);
+  }
+  if(tipo!=="FILETE") MEM.push(["2","Garganta contra a espessura","aw não pode exceder a junta",
+    "aw = "+vt(awmm,2)+" mm na chapa de "+vt(tFina,1)+" mm","aw ≤ "+vt(tFina,1)+" mm",
+    okAwT?"APROVADO":"REPROVADO"]);
+  MEM.push(["4","Natureza da solicitação",SOLT,
+    "θ = "+vt(teta,1)+"° entre a força e o eixo do cordão",
+    ganhoOn?("ganho do item 6.2.5.2.a aplicado: ×"+vt(fGanho,3)):"sem ganho por ângulo","—"]);
+  MEM.push(["5","Áreas resistentes","Aw = aw·lw,ef   ·   AMB = "+tMBeq,
+    "Aw = "+vt(AwT,3)+" cm²   ·   AMB = "+vt(AMBT,3)+" cm²",
+    nc+" cordão(ões) somado(s)","—"]);
+  if(Rw!==null) MEM.push(["6","Resistência do METAL DA SOLDA",eqW,vt(Rw,2)+" kN",
+    "γw"+(gwUsado===GW1?"1 = 1,25 (tensões normais)":"2 = 1,35 (cisalhamento)"),
+    (gov==="metal da solda")?"GOVERNA":"—"]);
+  if(Rmb!==null) MEM.push(["6","Resistência do METAL BASE",eqMB,vt(Rmb,2)+" kN","γa1 = 1,10",
+    (gov==="metal base")?"GOVERNA":"—"]);
+  if(Rmbr!==null) MEM.push(["6","Ruptura do METAL BASE",eqMBr,vt(Rmbr,2)+" kN","γa2 = 1,35",
+    (gov==="ruptura do metal base")?"GOVERNA":"—"]);
+  if(tipo==="FILETE") MEM.push(["6","Cisalhamento da chapa junto ao cordão","0,60·t·lw,ef·fy/γa1 e 0,60·t·lw,ef·fu/γa2",
+    vt(Math.min(RchEsc,RchRup),2)+" kN   (chapa de "+vt(tFina,1)+" mm)",
+    "verificação ADICIONAL, fora do exercício de referência",
+    chapaGoverna?"VERIFICAR":"APROVADO"]);
+  MEM.push(["7","RESISTÊNCIA DE CÁLCULO","a menor entre os caminhos acima",
+    vt(Rd,2)+" kN","governa o "+gov,"—"]);
+  if(temCarga) MEM.push(["7","Verificação","Fsd / Rd",vt(Fsd,2)+" / "+vt(Rd,2)+" = "+vt(rG,3),"≤ 1,00",st(okGeral)]);
+
+  var nR=0,nV=0; MEM.forEach(function(m){ if(m[5]==="REPROVADO")nR++; else if(m[5]==="VERIFICAR")nV++; });
+
+  /* ===================== 10. SAÍDA ===================== */
+  var OUT=[
+    {sec:"MEMORIAL DE CÁLCULO — entrada · equação · resultado · critério · status"},
+    {k:"VEREDITO",v:(okTudo?"✓ solda APROVADA":"⚠ solda REPROVADA")+
+       "   ·   Rd = "+vt(Rd,2)+" kN   ·   governa o "+gov+
+       "   ·   "+nV+" item(ns) a confirmar   ·   "+MEM.length+" verificações",hi:!okTudo}
+  ].concat(MEM.map(function(m){
+      var lb=({APROVADO:"✓ APROVADO",REPROVADO:"⚠ REPROVADO",VERIFICAR:"○ A VERIFICAR",GOVERNA:"◄ GOVERNA","—":"—"})[m[5]];
+      if(lb===undefined) lb=m[5];
+      return {k:m[0]+".  "+m[1],v:m[3]+"   ‖   critério: "+m[4]+"   ‖   "+lb,hi:(m[5]==="REPROVADO")};
+  })).concat([
+    {sec:"1 — A SOLDA"},
+    {k:"CONFIGURAÇÃO",v:TIPOT+"   ·   "+(proc==="AS"?"arco submerso":"eletrodo revestido, MIG/MAG ou arame tubular")+
+       "   ·   "+nc+" cordão(ões) de "+vt(lw,1)+" mm"+
+       (tipo==="FILETE"?("   ·   perna dw = "+vt(dw,1)+" mm"+(pernasIguais?"":(" × "+vt(dw2,1)+" mm"))):"")+
+       (tipo==="PARCIAL"?("   ·   preparação y = "+vt(y,1)+" mm"):""),hi:true},
+    {k:"MATERIAIS",v:ELE.t.replace(/ —.*/,"")+" (fw = "+vt(fw,1)+" kN/cm² = "+vt(fw*10,0)+" MPa)   ×   "+
+       (acoV==="OUTRO"?"aço informado":ACO.t)+" (fy = "+vt(fy,2)+" · fu = "+vt(fu,2)+" kN/cm²)"+
+       (compOK?"":"   ⚠ INCOMPATÍVEL"),hi:!compOK},
+    {k:(compOK?"":"⚠ ")+"Compatibilidade eletrodo × metal base",v:
+       "A classe do eletrodo tem de acompanhar o metal base: classe 60 para fy até 250 MPa e chapa até 19 mm, classe 70 para fy até 380 MPa, classe 80 para fy até 450 MPa. "+
+       (compOK
+         ? ("Esta combinação atende."+(compSobra?" O E60 também atenderia e sai mais barato — sobredimensionar o eletrodo só encarece, porque na maioria dos pares acima de A36 é o METAL BASE que governa, e eletrodo mais forte não compra resistência nenhuma.":""))
+         : ("⚠ Esta NÃO atende: fy = "+vt(fy*10,0)+" MPa"+((ELE.tMax<1e8)?(" com chapa de "+vt(tGrossa,1)+" mm"):"")+
+            " está fora da faixa da classe escolhida. Eletrodo subdimensionado em relação ao metal base muda o modo de ruptura e invalida o cálculo do metal base.")),hi:!compOK},
+    {k:"GARGANTA EFETIVA  aw",v:vt(awmm,2)+" mm   =   "+awEq+"   —   "+awNota+
+       (tipo==="FILETE"&&pernasIguais&&proc!=="AS"
+         ? ("   A perna é o que se mede com gabarito; a garganta é o que resiste, e é "+vt((1-0.707)*100,0)+" % menor. Confundir as duas superestima a solda em "+vt((1/0.707-1)*100,0)+" %.")
+         : ""),hi:true}
+  ]).concat(
+    (!okProf||!okAwT)?[{k:"⚠ GEOMETRIA FISICAMENTE IMPOSSÍVEL",v:
+       (!okProf?("A preparação declarada é y = "+vt(y,1)+" mm numa junta cuja parte menos espessa tem "+vt(tFina,1)+
+                 " mm. Não se prepara chanfro mais profundo que a chapa: ou a espessura está errada, ou a preparação. "):"")+
+       (!okAwT?("A garganta efetiva resultante, "+vt(awmm,2)+" mm, excede a espessura de "+vt(tFina,1)+
+                " mm da parte menos espessa. "):"")+
+       "Os números abaixo continuam sendo calculados, mas descrevem uma solda que não pode ser executada — corrija a entrada antes de usar o resultado.",hi:true}]:[]
+  ).concat([
+    {k:(tipo==="FILETE"?((convDiverge?"⚠ ":"")+"Perna mínima da Tabela 11 — e qual espessura manda"):"Garganta mínima da Tabela 10"),
+     v:(tipo==="FILETE")
+       ? ("Adotado dw ≥ "+vt(dwMin,1)+" mm, pela chapa mais "+(conv==="GROSSA"?"GROSSA":"FINA")+" ("+vt(tConv,1)+" mm). "+
+          (convDiverge
+            ? ("⚠ Aqui as duas convenções em uso DIVERGEM: pela chapa mais fina ("+vt(tFina,1)+" mm) o mínimo é "+vt(dwMinF,1)+
+               " mm; pela mais grossa ("+vt(tGrossa,1)+" mm) é "+vt(dwMinG,1)+" mm. "+
+               "O material de referência usa a mais FINA — no exercício de solda excêntrica, cantoneira de 6,4 mm soldada a alma de 6,1 mm, ele adota 3 mm, valor que só sai pela peça de 6,1 mm. "+
+               "É também a convenção que o AISC passou a adotar em 2010. Material didático anterior à NBR 8800:2008 usa a mais GROSSA, que é coerente com a razão metalúrgica — o dissipador de calor é a peça grossa — e dá sempre perna maior ou igual, logo é a conservadora. "+
+               "A escolha é sua, no campo de entrada; confira contra a sua cópia da norma antes de fechar o projeto.")
+            : ("Nesta junta as duas convenções dão o MESMO valor, então a controvérsia não afeta este caso."))+
+          " A perna mínima não é exigência de resistência: é metalúrgica. Perna pequena contra chapa grossa esfria rápido demais e trinca, e por isso o mínimo sobe com a espessura mesmo quando o cálculo pediria menos.")
+       : ("Garganta mínima aw ≥ "+vt(awMin,1)+" mm, pela parte MENOS espessa da junta ("+vt(tFina,1)+" mm). "+
+          "Nesta tabela não há controvérsia de convenção: a norma é explícita quanto à peça menos espessa."),
+     hi:(tipo==="FILETE"&&convDiverge)},
+
+    {sec:"2 — COMPRIMENTO"},
+    {k:"Comprimento desenhado × EFETIVO",v:"lw = "+vt(lw,1)+" mm por cordão × "+nc+" = "+vt(lwTotal,1)+" mm"+
+       "   →   lw,ef = "+vt(lwefmm,1)+" mm por cordão = "+vt(lwefTotal,1)+" mm no total"+
+       ((LE.beta!==1)?("   (β = "+vt(LE.beta,3)+")"):"   (sem redução)"),hi:(LE.beta!==1)},
+    {k:(okLwMin?"":"⚠ ")+"Regime do cordão: "+LE.regime,v:
+       (tipo!=="FILETE")
+        ? "A redução por comprimento é regra de solda de filete. Em chanfro a solda atravessa a junta, a transferência não tem o gradiente que justifica o corte, e o comprimento vale integral."
+        : (LE.regime==="CURTO"
+           ? ("⚠ Cordão CURTO. A norma exige lw ≥ máx(4·dw ; 40 mm) = "+vt(LE.lmin,1)+" mm, e abaixo disso só 25 % do comprimento conta. Este cordão tem "+vt(lw,1)+" mm, então dos "+vt(lw,1)+" mm desenhados resistem "+vt(lwefmm,1)+" mm. Alongar o cordão até "+vt(LE.lmin,1)+" mm quadruplica a resistência sem gastar mais eletrodo por centímetro.")
+           : LE.regime==="PLENO"
+           ? ("Cordão dentro da faixa plena: acima do mínimo de "+vt(LE.lmin,1)+" mm e abaixo de 100·dw = "+vt(100*dw,0)+" mm. Todo o comprimento conta.")
+           : LE.regime==="LONGO"
+           ? ("Cordão LONGO: passou de 100·dw = "+vt(100*dw,0)+" mm, e a norma corta com β = 1,2 − 0,002·(lw/dw) = "+vt(LE.beta,3)+". A razão física é que a tensão não se distribui uniformemente ao longo de um filete longo — as extremidades trabalham e o meio folga.")
+           : ("⚠ Cordão SATURADO: passou de 300·dw = "+vt(300*dw,0)+" mm, e o comprimento efetivo congela em 180·dw = "+vt(180*dw,0)+" mm. Deste ponto em diante alongar o cordão NÃO adiciona resistência nenhuma: o caminho é aumentar a perna ou acrescentar cordões.")),
+       hi:(LE.regime==="CURTO"||LE.regime==="SATURADO")},
+
+    {sec:"3 — OS DOIS CAMINHOS DE RUPTURA"}
+  ]).concat(
+    (Rw!==null?[{k:"METAL DA SOLDA",v:vt(Rw,2)+" kN   =   "+eqW+" = 0,60·"+vt(AwT,3)+"·"+vt(fw,1)+"/"+vt(gwUsado,2)+
+       (ganhoOn?("·"+vt(fGanho,3)):"")+(gov==="metal da solda"?"   ◄ GOVERNA":""),hi:(gov==="metal da solda")}]:[])
+  ).concat(
+    (Rmb!==null?[{k:"METAL BASE  (escoamento)",v:vt(Rmb,2)+" kN   =   "+eqMB+"   com AMB = "+tMBeq+" = "+vt(AMBT,3)+" cm²"+
+       (gov==="metal base"?"   ◄ GOVERNA":""),hi:(gov==="metal base")}]:[])
+  ).concat(
+    (Rmbr!==null?[{k:"METAL BASE  (ruptura)",v:vt(Rmbr,2)+" kN   =   "+eqMBr+
+       (gov==="ruptura do metal base"?"   ◄ GOVERNA":""),hi:(gov==="ruptura do metal base")}]:[])
+  ).concat(
+    (tipo==="FILETE"?[{k:(chapaGoverna?"⚠ ":"")+"Cisalhamento da CHAPA junto ao cordão",
+       v:vt(Math.min(RchEsc,RchRup),2)+" kN   =   0,60·t·lw,ef·fy/γa1 e 0,60·t·lw,ef·fu/γa2 com t = "+vt(tFina,1)+" mm   —   "+
+       (chapaGoverna
+         ? ("⚠ ESTA é a menor de todas. A perna de "+vt(dw,1)+" mm dá face de fusão maior que a espessura de "+vt(tFina,1)+" mm que vai efetivamente resistir, e aí a conta pela perna fica otimista. Esta verificação está FORA do exercício de referência e é acréscimo desta calculadora: confira contra a sua prática antes de adotar.")
+         : "Não governa. É verificação adicional desta calculadora, fora do exercício de referência: existe para pegar o caso de perna grande em chapa fina, onde a face de fusão excede a espessura que resiste."),
+       hi:chapaGoverna}]:[])
+  ).concat([
+    {k:"RESISTÊNCIA DE CÁLCULO  Rd",v:vt(Rd,2)+" kN"+
+       (tipo==="FILETE"?("   ·   "+vt(qSolda,3)+" kN por cm de cordão"):"")+
+       "   ·   governa o "+gov+"   ·   "+govEq,hi:true},
+    {k:"Por que os dois caminhos, sempre",v:
+       "A solda tem duas rupturas possíveis e elas dependem de materiais DIFERENTES: a garganta do metal depositado depende do eletrodo, a face de fusão depende do aço da chapa. Qual governa é propriedade do PAR, não de cada um. "+
+       (coefValido
+         ? ("Neste par, "+vt(cw,2)+" kN/cm por cm de perna pela solda contra "+vt(cmb,2)+" pelo metal base: governa o "+cQuem+", por "+vt(Math.abs(cw-cmb)/Math.max(cw,cmb)*100,1)+" % de margem. ")
+         : "")+
+       "O caso que mais engana é A36 com E70: a solda sobe para 15,24 e o metal base fica em 13,63, então o eletrodo mais forte não adiciona nada — paga-se consumível melhor e a junta resiste o mesmo."},
+    {k:"Tensões resistentes na garganta",v:"τw,Rd = 0,60·fw/γw2 = "+vt(tauwRd,2)+" kN/cm²   ·   τMB,Rd = 0,60·fy/γa1 = "+vt(tauMBRd,2)+
+       " kN/cm²   —   são estes os valores que se comparam com as tensões quando a solicitação vem de um grupo de cordões, como na solda de composição de perfil."}
+  ]).concat(
+    coefValido?[{sec:"4 — COEFICIENTES POR CENTÍMETRO DE PERNA  ·  kN/cm de cordão para cada cm de perna"}].concat(
+      TABC.map(function(x){
+        return {k:(x.sel?"► ":"")+x.el+"  ×  "+x.ac+(x.sel?"   (selecionado)":""),
+          v:"solda "+vt(x.cw,2)+"·dw   ·   metal base "+vt(x.cmb,2)+"·dw   →   governa o "+
+            (x.quem==="solda"?"METAL DA SOLDA":"METAL BASE")+":  "+vt(x.cgov,2)+"·dw"+
+            (x.compat?"":"   ⚠ eletrodo incompatível com este aço"),
+          hi:x.sel};
+      })
+    ).concat([
+      {k:"Como ler esta tabela",v:"Multiplique o coeficiente que governa pela perna em centímetros e você tem a resistência por centímetro de cordão. Com perna de 5 mm e A36 + E60: 13,04 × 0,5 = 6,52 kN/cm, e 200 kN pedem 30,7 cm de cordão. A tabela resolve o par de materiais antes de qualquer geometria, porque as duas resistências são lineares em dw e a razão entre elas não depende da perna."}
+    ]):[]
+  ).concat(
+    temCarga?[{sec:"5 — DIMENSIONAMENTO PARA Fsd = "+vt(Fsd,2)+" kN"},
+      {k:(okGeral?"✓ ":"⚠ ")+"Verificação",v:"Fsd / Rd = "+vt(Fsd,2)+" / "+vt(Rd,2)+" = "+vt(rG,3)+
+         (okGeral?("   ✓ APROVADO, com "+vt((1/rG-1)*100,1)+" % de folga"):"   ⚠ REPROVADO"),hi:!okGeral}
+    ].concat(
+      (tipo==="FILETE")?[
+        {k:"PERNA necessária",v:(dwNec===null)
+           ? "nenhuma perna até 30 mm atende com este comprimento e este número de cordões — aumente lw ou o número de cordões"
+           : (vt(dwNec,1)+" mm mantendo lw = "+vt(lw,1)+" mm e "+nc+" cordão(ões)"+
+              ((dwNecCom>dwNec)?("   →   adotar "+vt(dwNecCom,1)+" mm, que é a perna mínima da Tabela 11"):"   (já acima da perna mínima)")),hi:true},
+        {k:"COMPRIMENTO necessário",v:(lwNec===null)
+           ? ("⚠ impossível com perna de "+vt(dw,1)+" mm: "+tetoAviso+". Com "+nc+" cordão(ões) seriam necessários "+vt(ncNec,0)+" cordões saturados, ou perna maior.")
+           : (vt(lwNec,1)+" mm por cordão mantendo dw = "+vt(dw,1)+" mm e "+nc+" cordão(ões)"+
+              ((lwNecCom>lwNec+1e-6)?("   →   adotar "+vt(lwNecCom,1)+" mm, que é o mínimo de máx(4·dw ; 40 mm)"):"")+
+              "   ·   "+vt((lwNecCom||lwNec)*nc,1)+" mm no total"),hi:true}
+      ]:(tipo==="PARCIAL")?[
+        {k:"GARGANTA necessária",v:(dwNec===null)?"—":
+           (vt(dwNec,2)+" mm mantendo lw = "+vt(lw,1)+" mm e "+nc+" cordão(ões)"+
+            ((dwNecCom>dwNec)?("   →   adotar "+vt(dwNecCom,2)+" mm, que é a garganta mínima da Tabela 10"):"")+
+            (chanf==="V45"?("   ·   preparação y = "+vt((dwNecCom||dwNec)+3,2)+" mm, somando o desconto de 3 mm"):
+                           ("   ·   preparação y = "+vt(dwNecCom||dwNec,2)+" mm"))),hi:true},
+        {k:"COMPRIMENTO necessário",v:(lwNec===null)?"—":(vt(lwNec,1)+" mm por cordão   ·   "+vt(lwNec*nc,1)+" mm no total"),hi:true}
+      ]:[
+        {k:"COMPRIMENTO necessário",v:(lwNec===null)?"—":(vt(lwNec,1)+" mm por cordão   ·   "+vt(lwNec*nc,1)+" mm no total"),hi:true}
+      ]
+    ):[]
+  ).concat([
+    {sec:"6 — O QUE ESTA CALCULADORA NÃO RESOLVE"},
+    {k:"Solicitação excêntrica no grupo de cordões",v:
+       "Aqui a força é suposta CENTRADA no conjunto de cordões. Quando ela passa fora do centro de gravidade do grupo aparecem torção no plano, momento fora do plano e até três componentes de τ simultâneas, e o cálculo passa pelo momento polar Ip e pelos módulos resistentes do cordão tratado como linha. É outra calculadora. "+
+       "E há uma armadilha conhecida nesse caminho: o braço de alavanca do momento NÃO é a excentricidade da carga medida de onde se imagina — num cordão em C o x da tensão é b − xg, não a distância do ponto de aplicação ao CG. Confundir os dois erra o resultado em quase 20 %.",hi:true},
+    {k:"Grupo com cordões longitudinais E transversais",v:
+       "Quando a mesma ligação tem cordões paralelos e perpendiculares à força, o item 6.2.5.2.b manda adotar o MAIOR entre (Fwl + Fwt) e (0,85·Fwl + 1,5·Fwt), com Fwl e Fwt calculados sem ganho por ângulo. Não é a soma simples, e nem sempre a segunda expressão vence. Esta calculadora trata um conjunto de cordões iguais, de um só ângulo: para a combinação, rode duas vezes e aplique a regra."},
+    {k:"O ganho por ângulo é opcional, e pede critério",v:
+       "O item 6.2.5.2.a permite multiplicar a resistência do metal da solda por (1 + 0,5·sen^1,5 θ), chegando a +50 % no cordão transversal. "+
+       (ganhoOn?("Nesta rodada ele está APLICADO, com θ = "+vt(teta,1)+"° → ×"+vt(fGanho,3)+". "):"Nesta rodada ele está DESLIGADO, que é o padrão conservador. ")+
+       "Duas ressalvas: o ganho vale só para o metal da solda, nunca para o metal base — então em par onde o metal base governa ele não muda nada; e ele pressupõe que a direção da força seja realmente a declarada, o que em ligação que recebe carregamento variável não é garantido."},
+    {k:"A barra ligada não foi verificada",v:
+       "Área líquida, coeficiente Ct de redução, escoamento da seção bruta e flambagem da chapa dependem da barra e da geometria da ligação, não da solda. Em cantoneira soldada só pelas abas, por exemplo, o Ct muda de fórmula conforme a disposição dos cordões — com ou sem cordão transversal na extremidade — e as duas disposições dão resultados diferentes para a mesma força. Têm calculadora própria."},
+    {k:"Fadiga, impacto e tensões reversas",v:
+       "Nada aqui cobre fadiga. Em ligação sujeita a impacto, a tensões reversas ou a carregamento cíclico contado, a solda tem de ser verificada pelo anexo de fadiga, com categoria de detalhe, e o filete costuma ser o detalhe mais penalizado que existe. Pré-dimensionar pela resistência estática e parar aí, nesse caso, é erro de concepção, não de conta."}
+  ]);
+
+  OUT.geo={tipo:"solda",
+    tipoSolda:tipo,tipoT:TIPOT,proc:proc,chanf:chanf,
+    elet:eletV,eletT:ELE.t,fw:fw,aco:acoV,acoT:(acoV==="OUTRO"?"informado":ACO.t),fy:fy,fu:fu,
+    dw:dw,dw2:dw2,pernasIguais:pernasIguais,y:y,awmm:awmm,aw:aw,awEq:awEq,
+    lw:lw,nc:nc,lwTotal:lwTotal,lwefmm:lwefmm,lwefTotal:lwefTotal,regime:LE.regime,beta:LE.beta,lmin:LE.lmin,
+    t1:t1,t2:t2,tFina:tFina,tGrossa:tGrossa,tBor:tBor,tMB:tMB,tMBeq:tMBeq,
+    solic:solic,normal:normal,teta:teta,ganhoOn:ganhoOn,fGanho:fGanho,
+    Aw:AwT,AMB:AMBT,Rw:Rw,Rmb:Rmb,Rmbr:Rmbr,RchEsc:RchEsc,RchRup:RchRup,chapaGoverna:chapaGoverna,
+    Rd:Rd,gov:gov,govEq:govEq,gwUsado:gwUsado,
+    cw:cw,cmb:cmb,cGov:cGov,cQuem:cQuem,coefValido:coefValido,qSolda:qSolda,
+    tauwRd:tauwRd,tauMBRd:tauMBRd,TABC:TABC,
+    conv:conv,dwMin:dwMin,dwMinG:dwMinG,dwMinF:dwMinF,convDiverge:convDiverge,
+    dwMax:dwMax,awMin:awMin,compOK:compOK,compSobra:compSobra,
+    okDwMin:okDwMin,okDwMax:okDwMax,okAwMin:okAwMin,okLwMin:okLwMin,
+    okProf:okProf,okAwT:okAwT,
+    Fsd:Fsd,temCarga:temCarga,rG:rG,okGeral:okGeral,okTudo:okTudo,
+    dwNec:dwNec,dwNecCom:dwNecCom,lwNec:lwNec,lwNecCom:lwNecCom,ncNec:ncNec,tetoAviso:tetoAviso,
+    MEM:MEM,nRep:nR,nVer:nV};
+  return OUT;
+}
+
+/* ---------------------------------------------------------------------------
+   CROQUI — uma descrição, dois renderizadores.
+   Esquerda: a SEÇÃO da junta, que é onde perna e garganta se confundem. O
+   triângulo do filete com as duas pernas cotadas e a garganta desenhada como
+   a perpendicular do vértice à hipotenusa — é a única figura que responde por
+   que 0,707. No chanfro, a profundidade preparada y, o ângulo α e o desconto
+   da raiz quando ele fecha abaixo de 60°.
+   Direita: a VISTA do cordão, com o comprimento desenhado e o efetivo
+   sobrepostos, para que o corte por comprimento apareça como um pedaço de
+   cordão que não conta.
+   ------------------------------------------------------------------------- */
+function soldaCroqui(G){
+  var W=132, H=106, D=Desenho(W,H);
+  var CAZ=[25,55,90], CCOT=[30,90,170], CSOL=[200,120,40], CSOLF=[250,226,190];
+  var CCH=[226,233,242], CCHL=[70,92,122], CVM=[200,60,40], CVD=[0,130,95], CGR=[120,132,150];
+  function nf(x,d){ return x.toFixed(d===undefined?1:d).replace(".",","); }
+
+  /* FAIXAS VERTICAIS, declaradas juntas. A primeira versão espalhou os y como
+     offsets relativos e o rótulo da coluna direita caiu em cima da cota do
+     comprimento — colisão que o validador de PDF pegou. Com as faixas
+     declaradas aqui, a distância entre duas linhas é visível na leitura.    */
+  var yTit1=8.0,  yTit2=13.6,          /* título e subtítulo                */
+      yRot =20.0,                       /* rótulo das duas colunas           */
+      ySec =25.0, hSec=52.0,            /* caixa da seção, 25 a 77           */
+      yBar0=29.0, hBar=5.0, gBar=2.2,   /* barras: 29 / 36,2 / 43,4 / 50,6   */
+      yCota=62.0,                       /* cota lw, texto em 59,1            */
+      yPerda=66.5, yMais=70.8,          /* perda por comprimento, "+ n"      */
+      yEf  =75.2, yReg=79.6,            /* lw,ef e regime                    */
+      yLin =85.0, yr1=90.0, yr2=95.0, yr3=101.5;
+
+  /* ---- títulos ---- */
+  D.txt(W/2,yTit1,G.tipoT+"   ·   "+G.eletT.replace(/ —.*/,"")+"   ×   "+G.acoT.replace(/ \/.*/,""),
+        {c:CAZ,fs:7.4,al:"center",b:true});
+  D.txt(W/2,yTit2,"garganta efetiva aw = "+nf(G.awmm,2)+" mm   ·   "+G.nc+" cordão(ões) de "+nf(G.lw,1)+
+        " mm   ·   Rd = "+nf(G.Rd,1)+" kN   ·   governa o "+G.gov,
+        {c:(G.okTudo?[0,110,80]:CVM),fs:6.2,al:"center"});
+
+  /* ================= ESQUERDA: SEÇÃO DA JUNTA ================= */
+  var xA=6, xB=68, yS=ySec, hS=hSec;
+  D.txt((xA+xB)/2,yRot,"SEÇÃO DA JUNTA",{c:CGR,fs:5.6,al:"center",b:true});
+
+  /* Escala: a maior dimensão da junta vira ~20 unidades de desenho. A segunda
+     perna TEM de entrar nesta conta — foi o que faltou na primeira versão, e
+     com dw2 muito maior que tudo o resto o triângulo saía da folha inteira. */
+  var maxDim=Math.max(G.t1,G.t2,G.dw||0,G.dw2||0,G.awmm,(G.tipoSolda==="PARCIAL")?G.y:0);
+  var e=14/Math.max(maxDim,1e-6); if(e>6) e=6; if(e<0.05) e=0.05;
+  var T1=G.t1*e, T2=G.t2*e;
+
+  if(G.tipoSolda==="FILETE"){
+    /* Junta em T: chapa horizontal (base) e chapa vertical (alma).
+       O −24 abaixo deixa espaço para a chapa base (até 20) mais a cota dela
+       (6,5) sem invadir a linha do rodapé.                                  */
+    var yBase=yS+hS-24;                    /* face superior da chapa base */
+    var xAlma=xA+16;
+    /* Perna de 3 mm contra chapa de 50 dá triângulo de meio milímetro no
+       papel: fiel e ilegível. Com piso de 4 unidades o triângulo aparece, e
+       o croqui AVISA que ali a escala foi quebrada.                        */
+    var L1r=(G.dw)*e, L2r=((G.pernasIguais?G.dw:G.dw2))*e;
+    var ampliado=(L1r<4||L2r<4);
+    var L1=Math.max(L1r,4), L2=Math.max(L2r,4);
+
+    D.ret(xA+4,yBase,xB-xA-8,T2,{f:CCH,c:CCHL,e:0.4});
+    D.hach(xA+4.6,yBase+0.5,xB-xA-9.2,Math.max(0.8,T2-1.0),{c:[196,208,222],p:2.4,e:0.15});
+    D.ret(xAlma,yS+4,T1,yBase-(yS+4),{f:CCH,c:CCHL,e:0.4});
+    D.hach(xAlma+0.5,yS+4.6,Math.max(0.8,T1-1.0),yBase-(yS+4)-1.2,{c:[196,208,222],p:2.4,e:0.15});
+
+    /* triângulo do filete, do lado direito da alma */
+    var xR=xAlma+T1, pv=[[xR,yBase],[xR,yBase-L1],[xR+L2,yBase]];
+    D.poly(pv,{f:CSOLF,c:CSOL,e:0.5,fech:true});
+    /* Garganta: perpendicular da raiz à hipotenusa. A hipotenusa vai do TOPO
+       da perna vertical (xR, yBase−L1) ao PÉ da horizontal (xR+L2, yBase),
+       então o vetor dela é (L2, +L1) — com o sinal trocado, a perpendicular
+       saía para dentro da chapa, e era isso que o croqui mostrava antes.  */
+    var hx=L2, hy=L1;
+    var hl=Math.sqrt(hx*hx+hy*hy);
+    if(hl>1e-9){
+      var ax=0, ay=L1;                      /* raiz menos o topo da hipotenusa */
+      var t=(ax*hx+ay*hy)/(hl*hl);
+      var px=xR+t*hx, py=(yBase-L1)+t*hy;
+      D.linha(xR,yBase,px,py,{c:CVM,e:0.5});
+      D.circ(xR,yBase,0.7,{f:CVM,c:CVM,e:0.2});
+      D.txt(px+1.4,py-1.2,"aw",{c:CVM,fs:5.6,b:true});
+    }
+    /* cotas das pernas, afastadas o bastante do rótulo da garganta */
+    D.cotaV(xR+L2+10.0,yBase-L1,yBase,"dw "+nf(G.dw,1));
+    D.cotaH(xR,xR+L2,yBase+T2+6.5,(G.pernasIguais?"dw ":"dw2 ")+nf(G.pernasIguais?G.dw:G.dw2,1));
+    if(ampliado) D.txt(xA+2,yS+hS-2.5,"triângulo da solda ampliado — fora de escala",
+                       {c:CGR,fs:4.6});
+    /* cotas das chapas */
+    D.cotaH(xAlma,xAlma+T1,yS+2.5,"t "+nf(G.t1,1));
+    D.cotaV(xA+1.5,yBase,yBase+T2,"t "+nf(G.t2,1));
+    /* face de fusão destacada: é ela que o metal base paga */
+    D.linha(xR,yBase-L1,xR,yBase,{c:CVD,e:0.9});
+    D.txt(xR-1.5,yBase-L1-2.0,"face de fusão",{c:CVD,fs:4.8,al:"right"});
+  } else {
+    /* Chanfro: duas chapas topo a topo, preparação em V de um lado */
+    var yTop=yS+8, xMid=(xA+xB)/2;
+    var hCh=Math.max(T1,T2,6);
+    var yc=yTop;                            /* topo das chapas */
+    var yFim=yc+hCh;
+    D.ret(xA+5,yc,xMid-(xA+5),hCh,{f:CCH,c:CCHL,e:0.4});
+    D.ret(xMid,yc,(xB-5)-xMid,hCh,{f:CCH,c:CCHL,e:0.4});
+    D.hach(xA+5.6,yc+0.6,xMid-(xA+5)-1.2,Math.max(0.8,hCh-1.2),{c:[196,208,222],p:2.4,e:0.15});
+    D.hach(xMid+0.6,yc+0.6,(xB-5)-xMid-1.2,Math.max(0.8,hCh-1.2),{c:[196,208,222],p:2.4,e:0.15});
+
+    if(G.tipoSolda==="TOTAL"){
+      D.ret(xMid-2.2,yc,4.4,hCh,{f:CSOLF,c:CSOL,e:0.5});
+      D.cotaV(xB-2.0,yc,yFim,"aw = t "+nf(G.awmm,1));
+      D.txt(xMid,yFim+7.5,"a solda atravessa a junta inteira",{c:CSOL,fs:5.2,al:"center"});
+    } else {
+      /* A profundidade desenhada não passa da chapa, mesmo quando a entrada
+         é inconsistente: nesse caso a conta avisa, e o desenho não mente. */
+      var Y=Math.min(G.y*e,hCh), A=Math.min(G.awmm*e,Y);
+      var ab=(G.chanf==="JU")?0:((G.chanf==="V60")?60:45);
+      var meiaAb=(ab>0)?(Y*Math.tan(ab/2*Math.PI/180)):1.6;
+      if(meiaAb>14) meiaAb=14;
+      if(meiaAb<1.0) meiaAb=1.0;
+      /* V e bisel: triângulo. J e U: lados quase paralelos e fundo com raio,
+         que é justamente o que dá acesso à raiz e dispensa o desconto.     */
+      if(ab>0) D.poly([[xMid-meiaAb,yc],[xMid,yc+Y],[xMid+meiaAb,yc]],{f:CSOLF,c:CSOL,e:0.5,fech:true});
+      else     D.poly([[xMid-meiaAb,yc],[xMid-meiaAb,yc+Y*0.72],[xMid-meiaAb*0.55,yc+Y],
+                       [xMid+meiaAb*0.55,yc+Y],[xMid+meiaAb,yc+Y*0.72],[xMid+meiaAb,yc]],
+                      {f:CSOLF,c:CSOL,e:0.5,fech:true});
+      /* raiz não fundida, quando há desconto */
+      var temRaiz=(G.awmm<G.y-1e-9&&Y>1e-6&&A<Y-1e-6);
+      if(temRaiz)
+        D.poly([[xMid-meiaAb*(1-A/Y),yc+A],[xMid,yc+Y],[xMid+meiaAb*(1-A/Y),yc+A]],
+               {f:[253,230,228],c:CVM,e:0.35,fech:true});
+      /* y à ESQUERDA do chanfro, aw à DIREITA dele, e a nota da raiz embaixo
+         de tudo: com as três no mesmo quadrante os rótulos se empilhavam.  */
+      D.cotaV(xMid-meiaAb-5.0,yc,yc+Y,"y "+nf(G.y,1));
+      var xAw=xMid+Math.max(meiaAb,7.0)+6.0;
+      D.cotaV(xAw,yc,yc+A,"aw "+nf(G.awmm,2));
+      D.linha(xMid,yc+A,xAw-2,yc+A,{c:CVM,e:0.3,tr:0.8});
+      /* o rótulo do ângulo sai do eixo do chanfro: centrado sobre ele,
+         encostava na cota da garganta sempre que o chanfro era raso. */
+      D.txt(xA+5,yc-3.0,(ab>0)?("α = "+(G.chanf==="V60"?"≥ 60°":"45°")):"chanfro J ou U",
+            {c:CSOL,fs:5.4});
+      D.cotaH(xA+5,xMid,yFim+6.5,"t "+nf(G.t1,1)+" / "+nf(G.t2,1)+" mm");
+      if(temRaiz) D.txt(xA+5,yFim+11.5,"raiz não fundida: −3 mm da preparação",{c:CVM,fs:4.8});
+    }
+  }
+
+  /* ================= DIREITA: VISTA DO CORDÃO ================= */
+  /* Cada barra é um cordão visto de cima. A parte laranja é o comprimento que
+     CONTA; a hachurada em vermelho é o que a norma corta e o desenhista não
+     vê. É a única forma de o corte por comprimento virar imagem.           */
+  var xC=74, xD=127, larg=xD-xC;
+  D.txt((xC+xD)/2,yRot,"VISTA DO CORDÃO",{c:CGR,fs:5.6,al:"center",b:true});
+  var fr=(G.lw>0)?(G.lwefmm/G.lw):1; if(!(fr>=0))fr=0; if(fr>1)fr=1;
+  var nMostra=Math.min(G.nc,4), k, yb, yUlt=yBar0;
+  for(k=0;k<nMostra;k++){
+    yb=yBar0+k*(hBar+gBar); yUlt=yb+hBar;
+    D.ret(xC,yb,larg,hBar,{f:[240,244,250],c:[185,198,215],e:0.3});
+    D.ret(xC,yb,larg*fr,hBar,{f:CSOLF,c:CSOL,e:0.4});
+    var wP=larg*(1-fr)-0.4;
+    if(fr<0.999&&wP>0.2) D.hach(xC+larg*fr,yb+0.4,wP,hBar-0.8,{c:CVM,p:1.8,e:0.22});
+  }
+  /* Seta da força sobre o PRIMEIRO cordão: a barra É o eixo do cordão, então
+     o ângulo fica medido onde ele é definido, sem gastar faixa própria. O
+     rótulo NÃO acompanha a ponta da seta — acompanhando, com θ alto ele subia
+     e batia no rótulo da coluna. O valor de θ vai na linha do regime.      */
+  var rad=G.teta*Math.PI/180, Lf=6.0;
+  var xF=xC+larg*0.45, yF=yBar0+hBar/2;
+  D.seta(xF,yF,xF+Lf*Math.cos(rad),yF-Lf*Math.sin(rad),{c:CVM,e:0.5});
+
+  D.cotaH(xC,xD,yCota,"lw = "+nf(G.lw,1)+" mm desenhado");
+  if(fr<0.999)
+    D.txt(xC,yPerda,nf(G.lw-G.lwefmm,1)+" mm por cordão NÃO contam",{c:CVM,fs:5.0,b:true});
+  if(G.nc>nMostra)
+    D.txt(xC,yMais,"+ "+(G.nc-nMostra)+" cordão(ões) igual(is), "+G.nc+" no total",{c:CGR,fs:5.0});
+  D.txt(xC,yEf,"lw,ef = "+nf(G.lwefmm,1)+" mm por cordão   ·   "+nf(G.lwefTotal,1)+" mm no total",
+        {c:CSOL,fs:5.6,b:true});
+  D.txt(xC,yReg,"regime "+G.regime+(G.beta!==1?("   ·   β = "+nf(G.beta,3)):"   ·   integral")+
+        "   ·   θ = "+nf(G.teta,0)+"°",
+        {c:(G.regime==="CURTO"||G.regime==="SATURADO")?CVM:CGR,fs:5.2});
+
+  /* ================= RODAPÉ: OS DOIS CAMINHOS =================
+     Rótulo à esquerda da célula, valor alinhado à DIREITA dela. Com os dois
+     à esquerda, um número grande empurrava o texto para dentro da célula
+     vizinha — foi o que a medição de colisão na tela acusou.                */
+  D.linha(6,yLin,W-6,yLin,{c:[200,212,228],e:0.3});
+  function nk(x){ return (Math.abs(x)>=1000)? nf(x,0) : nf(x,1); }
+  function cel(xL,xR2,y,rot,val,marca,quente){
+    var c=quente?CVM:CGR;
+    D.txt(xL,y,rot,{c:c,fs:5.4,b:quente});
+    D.txt(xR2,y,val+(marca?("  "+marca):""),{c:c,fs:5.4,al:"right",b:quente});
+  }
+  if(G.Rw!==null)
+    cel(8,60,yr1,"metal da solda",nk(G.Rw)+" kN",(G.gov==="metal da solda")?"◄":"",
+        G.gov==="metal da solda");
+  if(G.Rmb!==null)
+    cel(70,124,yr1,"metal base",nk(G.Rmb)+" kN",(G.gov==="metal base")?"◄":"",
+        G.gov==="metal base");
+  if(G.Rmbr!==null)
+    cel(8,60,yr2,"ruptura do metal base",nk(G.Rmbr)+" kN",
+        (G.gov==="ruptura do metal base")?"◄":"",G.gov==="ruptura do metal base");
+  if(G.tipoSolda==="FILETE"){
+    cel(8,60,yr2,"chapa junto ao cordão",nk(Math.min(G.RchEsc,G.RchRup))+" kN",
+        G.chapaGoverna?"⚠":"",G.chapaGoverna);
+    if(G.coefValido) cel(70,124,yr2,"por cm de cordão",nf(G.qSolda,3)+" kN/cm","",false);
+  }
+  var vered = G.temCarga
+      ? ("   ·   Fsd/Rd = "+nf(G.rG,3)+(!G.okGeral?"   REPROVADO"
+          :(G.okTudo?"   APROVADO":"   APROVADO COM RESSALVA")))
+      : (G.okTudo?"":"   ·   COM RESSALVA");
+  D.txt(W/2,yr3,"Rd = "+nk(G.Rd)+" kN"+vered,
+        {c:(G.temCarga&&!G.okGeral)?CVM:(G.okTudo?CAZ:[175,100,30]),fs:7.2,al:"center",b:true});
   return D;
 }
 
@@ -17906,6 +18743,62 @@ const CALCS={
     croqui:excCroqui,
     calcular:excCalc
   },
+  solda_filete_chanfro:{
+    titulo:"Solda — resistência de filete e de chanfro",
+    referencia:"Resistências de cálculo de soldas de filete e de chanfro conforme ABNT NBR 8800:2024, item 6.2. Garganta efetiva do filete pelo item 6.2.4, com aw = 0,707·dw para pernas iguais, aw = dw1·dw2/√(dw1²+dw2²) para pernas desiguais e aw = dw ou dw + 3 mm no processo de arco submerso conforme a perna seja de até 10 mm ou maior. Garganta efetiva do chanfro de penetração parcial pela Tabela 6, com aw = y para chanfro V ou bisel de ângulo igual ou maior que 60° e para chanfro J e U, e aw = y − 3 mm para chanfro V ou bisel entre 45° e 60°. Resistência do metal da solda com 0,60·Aw·fw/γw2 no cisalhamento e 0,60·Aw·fw/γw1 nas tensões normais; resistência do metal base com 0,60·AMB·fy/γa1 no cisalhamento e AMB·fy/γa1 nas tensões normais, sendo a face de fusão do filete tomada pela perna e a seção do chanfro pela garganta efetiva. Penetração total verificada apenas no metal base, no escoamento da seção bruta sobre γa1 e na ruptura sobre γa2, por dispensa do item 6.2.3. Resistência do eletrodo pela Tabela A.4, classes 6, 7 e 8 com fw de 415, 485 e 550 MPa, e compatibilidade entre classe do eletrodo e metal base conforme a faixa admitida para cada classe. Perna mínima de filete pela Tabela 11 e garganta mínima de penetração parcial pela Tabela 10, com a convenção de espessura selecionável porque as duas leituras em uso divergem. Perna máxima na borda livre igual à espessura quando menor que 6,35 mm e à espessura menos 1,5 mm acima disso. Comprimento efetivo pelos limites do item 6.2.4, com lw,ef igual a 0,25·lw abaixo do mínimo de quatro vezes a perna ou 40 mm, redução por β = 1,2 − 0,002·(lw/dw) acima de 100 vezes a perna e saturação em 180 vezes a perna acima de 300 vezes. Ganho opcional por ângulo pelo item 6.2.5.2.a, com fator 1 + 0,50·sen^1,5 θ aplicado somente ao metal da solda. Verificação adicional de cisalhamento do elemento ligado junto ao cordão, com 0,60·fy/γa1 e 0,60·fu/γa2 sobre a espessura, para o caso de perna maior que a chapa que efetivamente resiste. Coeficientes γa1 = 1,10, γa2 = 1,35, γw1 = 1,25 e γw2 = 1,35. Validada contra os exercícios de ruptura de solda de chanfro e de resistências de filete do material de referência, nos dois caminhos de ruptura e nos coeficientes por centímetro de perna.",
+    campos:[
+      {tipo:"head",label:"Tipo de solda e processo"},
+      {id:"sdTipo",label:"TIPO de solda",tipo:"select",valor:"FILETE",opcoes:[
+        {v:"FILETE",t:"Filete — cordão no canto, garganta a 45°"},
+        {v:"PARCIAL",t:"Chanfro de PENETRAÇÃO PARCIAL — não atravessa a junta"},
+        {v:"TOTAL",t:"Chanfro de PENETRAÇÃO TOTAL — atravessa a junta"}]},
+      {id:"sdProc",label:"PROCESSO de soldagem  (muda a garganta do filete)",tipo:"select",valor:"ER",opcoes:[
+        {v:"ER",t:"Eletrodo revestido, MIG/MAG ou arame tubular  (aw = 0,707·dw)"},
+        {v:"AS",t:"Arco submerso  (aw = dw até 10 mm; dw + 3 mm acima)"}]},
+      {id:"sdChanf",label:"TIPO DE CHANFRO  (só para penetração parcial)",tipo:"select",valor:"V45",opcoes:[
+        {v:"V45",t:"V ou bisel, 45° ≤ α < 60°  →  aw = y − 3 mm"},
+        {v:"V60",t:"V ou bisel, α ≥ 60°  →  aw = y"},
+        {v:"JU",t:"J ou U  →  aw = y"}]},
+      {tipo:"head",label:"Materiais"},
+      {id:"sdElet",label:"ELETRODO — metal da solda",tipo:"select",valor:"E70",opcoes:[
+        {v:"E60",t:"E60XX / classe 6  (fw 415 MPa — aço até fy 250 e t 19 mm)"},
+        {v:"E70",t:"E70XX / classe 7  (fw 485 MPa — aço até fy 380 MPa)"},
+        {v:"E80",t:"E80XX / classe 8  (fw 550 MPa — aço até fy 450 MPa)"},
+        {v:"OUTRO",t:"Outro — informar fw abaixo"}]},
+      {id:"sdFw",label:"fw do eletrodo  (só quando o eletrodo for OUTRO)",unidade:"kN/cm²",tipo:"number",valor:0,step:"0.5"},
+      {id:"sdAco",label:"AÇO do metal base",tipo:"select",valor:"A36",opcoes:[
+        {v:"A36",t:"ASTM A36 / MR250  (fy 25,0 · fu 40,0 kN/cm²)"},
+        {v:"A572",t:"ASTM A572 Gr.50 / AR350  (fy 34,5 · fu 45,0 kN/cm²)"},
+        {v:"A588",t:"ASTM A588 / AR350 COR  (fy 34,5 · fu 48,5 kN/cm²)"},
+        {v:"OUTRO",t:"Outro — informar fy e fu abaixo"}]},
+      {id:"sdFy",label:"fy do metal base  (só quando o aço for OUTRO)",unidade:"kN/cm²",tipo:"number",valor:0,step:"0.5"},
+      {id:"sdFu",label:"fu do metal base  (só quando o aço for OUTRO)",unidade:"kN/cm²",tipo:"number",valor:0,step:"0.5"},
+      {tipo:"head",label:"Geometria da solda"},
+      {id:"sdDw",label:"PERNA dw do filete",unidade:"mm",tipo:"number",valor:5,step:"0.5"},
+      {id:"sdDw2",label:"SEGUNDA perna dw2  (0 = pernas iguais)",unidade:"mm",tipo:"number",valor:0,step:"0.5"},
+      {id:"sdY",label:"PROFUNDIDADE preparada y  (só para penetração parcial)",unidade:"mm",tipo:"number",valor:10,step:"0.5"},
+      {id:"sdLw",label:"COMPRIMENTO de UM cordão",unidade:"mm",tipo:"number",valor:200,step:"10"},
+      {id:"sdNcord",label:"NÚMERO de cordões iguais",unidade:"un",tipo:"number",valor:2,step:"1"},
+      {tipo:"head",label:"Partes ligadas"},
+      {id:"sdT1",label:"ESPESSURA da parte 1",unidade:"mm",tipo:"number",valor:9.5,step:"0.1"},
+      {id:"sdT2",label:"ESPESSURA da parte 2",unidade:"mm",tipo:"number",valor:12.5,step:"0.1"},
+      {id:"sdTborda",label:"Espessura da chapa cuja BORDA recebe o filete  (0 = não está na borda)",unidade:"mm",tipo:"number",valor:0,step:"0.1"},
+      {id:"sdConv",label:"ESPESSURA que manda na perna mínima da Tabela 11",tipo:"select",valor:"FINA",opcoes:[
+        {v:"FINA",t:"Parte MENOS espessa — convenção do material de referência e do AISC pós-2010"},
+        {v:"GROSSA",t:"Parte MAIS espessa — convenção do material didático anterior, conservadora"}]},
+      {tipo:"head",label:"Solicitação"},
+      {id:"sdSolic",label:"NATUREZA da solicitação  (só muda o chanfro; o filete é sempre cisalhamento)",tipo:"select",valor:"CIS",opcoes:[
+        {v:"CIS",t:"Cisalhamento na garganta  (γw2 = 1,35)"},
+        {v:"NORM",t:"Tração ou compressão NORMAL à garganta  (γw1 = 1,25)"}]},
+      {id:"sdTeta",label:"ÂNGULO θ entre a força e o EIXO do cordão  (0 = longitudinal, 90 = transversal)",unidade:"°",tipo:"number",valor:0,step:"5"},
+      {id:"sdGanho",label:"Aplicar o GANHO POR ÂNGULO do item 6.2.5.2.a?",tipo:"select",valor:"NAO",opcoes:[
+        {v:"NAO",t:"Não — padrão conservador"},
+        {v:"SIM",t:"Sim — multiplica o metal da solda por (1 + 0,5·sen^1,5 θ)"}]},
+      {id:"sdFsd",label:"FORÇA solicitante total Fsd  (0 = só calcular a resistência)",unidade:"kN",tipo:"number",valor:120,step:"10"}
+    ],
+    croqui:soldaCroqui,
+    calcular:soldaCalc
+  },
 };
 
 /* Restaura todos os campos de uma calculadora aos valores padrão do registro CALCS */
@@ -18025,12 +18918,20 @@ function setLang(l){
   var td=document.querySelector(".navitem.all>span"); if(td)td.textContent=t("todos");
   buildMenu(); selectFilter(curGrupo,curSub);
 }
+/* Uma calculadora com "oculto": true no equipamentos.json desaparece do site
+   — cartão, menu, busca e contadores — sem que nada do código dela saia do
+   index.html. Para trazê-la de volta basta apagar a chave. É assim que uma
+   rotina fica guardada enquanto espera melhoria.                          */
+function visiveis(){ return (DB.equipamentos||[]).filter(e=>!e.oculto); }
+
 function buildMenu(){
   const menu=DB.meta.menu||[];
-  const nG=x=>DB.equipamentos.filter(e=>e.grupo===x).length;
-  const nS=(x,y)=>DB.equipamentos.filter(e=>e.grupo===x&&e.subgrupo===y).length;
-  $("#menu").innerHTML=menu.map(g=>{
-    const subs=(g.subgrupos||[]).map(s=>`<button class="navitem" data-grupo="${g.grupo}" data-sub="${s}"><span>${nomeSub(s)}</span><span class="n">${nS(g.grupo,s)}</span></button>`).join("");
+  const vis=visiveis();
+  const nG=x=>vis.filter(e=>e.grupo===x).length;
+  const nS=(x,y)=>vis.filter(e=>e.grupo===x&&e.subgrupo===y).length;
+  /* grupo e subgrupo sem nenhum equipamento visível não entram na barra */
+  $("#menu").innerHTML=menu.filter(g=>nG(g.grupo)>0).map(g=>{
+    const subs=(g.subgrupos||[]).filter(s=>nS(g.grupo,s)>0).map(s=>`<button class="navitem" data-grupo="${g.grupo}" data-sub="${s}"><span>${nomeSub(s)}</span><span class="n">${nS(g.grupo,s)}</span></button>`).join("");
     return `<div class="grp open" data-grp="${g.grupo}"><button class="grphead" data-grupo="${g.grupo}"><span class="navdot" style="--gc:${corGrupo(g.grupo)}"></span><span>${nomeGrupo(g.grupo)}</span><span class="n">${nG(g.grupo)}</span><span class="arrow">›</span></button><div class="subs">${subs}</div></div>`;
   }).join("");
   document.querySelectorAll(".grphead").forEach(b=>b.addEventListener("click",()=>{b.closest(".grp").classList.toggle("open");selectFilter(b.dataset.grupo,"");}));
@@ -18051,7 +18952,7 @@ function closeDrawer(){$("#drawer").classList.remove("open");$("#overlay").class
 var curBusca="";
 function render(){
   const q=curBusca.trim().toLowerCase();
-  const list=DB.equipamentos.filter(e=>{
+  const list=visiveis().filter(e=>{
     if(curGrupo&&e.grupo!==curGrupo) return false;
     if(curSub&&e.subgrupo!==curSub) return false;
     if(!q) return true;
@@ -21666,6 +22567,110 @@ function gerarRelatorio(){
       nt(XL,258,"Volume de câmaras pelo CICLO, não pela vazão instantanea. Tempo de filtração por Ruth, com a resistência específica da torta,",120,130,150,5.6);
       nt(XL,261.5,"que e grandeza de ENSAIO DE FOLHA. Sem esse ensaio, o ciclo, a área e o número de placas são estimativa.",120,130,150,5.6);
       nt(XL,265,"NR-12 (protecoes e intertravamento de abertura)  ·  NBR 6118 (fundacao)  ·  NBR 8800 (portico)  ·  NBR 10004 (classe da torta).",120,130,150,5.6);
+
+    } else if(G.tipo==="solda"){
+      if(G.MEM&&G.MEM.length){
+        doc.setFillColor(14,27,46); doc.rect(0,0,210,20,"F");
+        doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(11);
+        doc.text(san("MEMORIAL DE CÁLCULO CONSOLIDADO"),14,11);
+        doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(200,215,235);
+        doc.text(san((G.nRep===0?"Nenhuma verificação reprovada":G.nRep+" verificacao(oes) REPROVADA(S)")+
+          "   -   Rd "+G.Rd.toFixed(1)+" kN  ·  governa o "+G.gov),14,16);
+        doc.autoTable({startY:24,theme:"grid",margin:{left:14,right:14},
+          head:[[san("N"),san("Verificacao"),san("Equação / base"),san("Resultado"),san("Criterio"),san("Status")]],
+          body:G.MEM.map(function(m){ return m.map(san); }),
+          styles:{fontSize:6.2,cellPadding:1.1,overflow:"linebreak",lineColor:[205,215,228],lineWidth:0.15},
+          headStyles:{fillColor:[14,27,46],textColor:[255,255,255],fontSize:6.4},
+          columnStyles:{0:{cellWidth:7,halign:"center"},1:{cellWidth:33},2:{cellWidth:40},3:{cellWidth:34},4:{cellWidth:38},5:{cellWidth:30,halign:"center",fontStyle:"bold"}},
+          didParseCell:function(d){
+            if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="REPROVADO"){ d.cell.styles.fillColor=[253,232,232]; d.cell.styles.textColor=[150,30,30]; }
+            else if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="VERIFICAR"){ d.cell.styles.fillColor=[255,248,225]; }
+            else if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="GOVERNA"){ d.cell.styles.fillColor=[232,242,252]; d.cell.styles.textColor=[20,60,100]; } }});
+        doc.addPage();
+        doc.setFillColor(14,27,46); doc.rect(0,0,W,20,"F");
+        try{ if(REPORT_LOGO&&REPORT_LOGO.complete) doc.addImage(REPORT_LOGO,"PNG",10,3,42,14); }catch(e){}
+        doc.setTextColor(244,247,250); doc.setFont("helvetica","bold"); doc.setFontSize(12);
+        doc.text(san("Croqui esquemático — "+CUR_EQ.modelo+(tagVal?"  (TAG: "+tagVal+")":"")),60,12);
+        doc.setFont("helvetica","normal");
+      }
+      var XL=15, XR=195;
+      function nt(x,y,t,r,g2,b2,fs){ var f=fs||6.0; doc.setTextColor(r,g2,b2); doc.setFontSize(f);
+        var w2=doc.getTextWidth(san(t)); doc.text(san(t),Math.max(XL,Math.min(XR-w2,x)),y); }
+      function ntc(x,y,t,r,g2,b2,fs){ var f=fs||6.0; doc.setTextColor(r,g2,b2); doc.setFontSize(f);
+        var w2=doc.getTextWidth(san(t)); doc.text(san(t),Math.max(XL+w2/2,Math.min(XR-w2/2,x)),y,{align:"center"}); }
+
+      ntc(105,28,G.tipoT.toUpperCase()+"  ·  "+G.eletT.replace(/ —.*/,"")+" x "+G.acoT.replace(/ \/.*/,"")+
+          "  ·  aw "+G.awmm.toFixed(2).replace(".",",")+" mm  ·  "+G.nc+" cordao(oes) de "+
+          G.lw.toFixed(1).replace(".",",")+" mm",20,60,100,9.0);
+      ntc(105,33.5,"Rd = "+G.Rd.toFixed(1).replace(".",",")+" kN   ·   governa o "+G.gov+
+          (G.temCarga?("   ·   Fsd/Rd = "+G.rG.toFixed(3).replace(".",",")+(G.okGeral?"   APROVADO":"   REPROVADO")):""),
+          (G.temCarga&&!G.okGeral)?170:20,(G.temCarga&&!G.okGeral)?40:110,(G.temCarga&&!G.okGeral)?40:80,8.0);
+      doc.setDrawColor(200,212,228); doc.setLineWidth(0.3); doc.line(XL,37,XR,37);
+
+      var DP=soldaCroqui(G);
+      pdfDe(DP,doc,XL,41,(XR-XL)/DP.w);
+
+      var yT=41+DP.h*((XR-XL)/DP.w)+5;
+      var CAM=[];
+      if(G.Rw!==null&&G.Rw!==undefined)
+        CAM.push([san("Metal da solda"),san(G.gwUsado===1.25?"0,60.Aw.fw/1,25":"0,60.Aw.fw/1,35"),
+                  G.Aw.toFixed(3),G.Rw.toFixed(2),san(G.gov==="metal da solda"?"GOVERNA":"")]);
+      if(G.Rmb!==null&&G.Rmb!==undefined)
+        CAM.push([san("Metal base - escoamento"),san(G.normal?"AMB.fy/1,10":"0,60.AMB.fy/1,10"),
+                  G.AMB.toFixed(3),G.Rmb.toFixed(2),san(G.gov==="metal base"?"GOVERNA":"")]);
+      if(G.Rmbr!==null&&G.Rmbr!==undefined)
+        CAM.push([san("Metal base - ruptura"),san(G.normal?"AMB.fu/1,35":"0,60.AMB.fu/1,35"),
+                  G.AMB.toFixed(3),G.Rmbr.toFixed(2),san(G.gov==="ruptura do metal base"?"GOVERNA":"")]);
+      if(G.tipoSolda==="FILETE")
+        CAM.push([san("Chapa junto ao cordao"),san("0,60.t.lwef.fy/1,10 e fu/1,35"),
+                  (G.tFina/10*G.lwefTotal/10).toFixed(3),Math.min(G.RchEsc,G.RchRup).toFixed(2),
+                  san(G.chapaGoverna?"MENOR DE TODAS":"")]);
+      doc.autoTable({startY:yT,theme:"grid",margin:{left:XL,right:15},
+        head:[[san("Caminho de ruptura"),san("Equação"),san("Área (cm2)"),san("Rd (kN)"),san("")]],
+        body:CAM.map(function(r){ return r.map(san); }),
+        styles:{fontSize:6.6,cellPadding:1.3,lineColor:[205,215,228],lineWidth:0.15},
+        headStyles:{fillColor:[20,60,100],textColor:[255,255,255],fontSize:6.7},
+        columnStyles:{0:{cellWidth:46},1:{cellWidth:56},2:{cellWidth:24,halign:"right"},
+                      3:{cellWidth:24,halign:"right"},4:{cellWidth:30,halign:"center",fontStyle:"bold"}},
+        didParseCell:function(d){
+          if(d.section==="body"&&/GOVERNA|MENOR/.test(String(d.row.raw[4]))){ d.cell.styles.fillColor=[232,242,252]; } }});
+
+      var yR=Math.min(252,((doc.lastAutoTable&&doc.lastAutoTable.finalY)?doc.lastAutoTable.finalY:yT+20)+6);
+      doc.setDrawColor(200,212,228); doc.setLineWidth(0.3); doc.line(XL,yR,XR,yR);
+      var li=yR+4;
+      nt(XL,li,"NBR 8800:2024 item 6.2. Garganta efetiva: "+san(G.awEq)+". Comprimento efetivo lw,ef = "+
+         G.lwefmm.toFixed(1).replace(".",",")+" mm por cordao (regime "+G.regime+
+         (G.beta!==1?(", beta = "+G.beta.toFixed(3).replace(".",",")):"")+").",120,130,150,5.4); li+=3.5;
+      if(G.tipoSolda==="FILETE"){
+        nt(XL,li,"Perna minima "+G.dwMin.toFixed(1).replace(".",",")+" mm pela Tabela 11, chapa mais "+
+           (G.conv==="GROSSA"?"espessa":"fina")+
+           (G.convDiverge?("  -  ATENCAO: pela outra convencao em uso seria "+
+             (G.conv==="GROSSA"?G.dwMinF:G.dwMinG).toFixed(1).replace(".",",")+" mm. Confira contra a sua copia da norma."):"")+
+           (G.dwMax!==null?("  -  perna maxima na borda "+G.dwMax.toFixed(1).replace(".",",")+" mm."):""),
+           G.convDiverge?150:120,G.convDiverge?60:130,G.convDiverge?45:150,5.4); li+=3.5;
+        if(G.coefValido){
+          nt(XL,li,"Coeficientes por cm de perna: metal da solda "+G.cw.toFixed(2).replace(".",",")+
+             " e metal base "+G.cmb.toFixed(2).replace(".",",")+" kN/cm por cm  ->  governa o "+G.cQuem+
+             ", "+G.qSolda.toFixed(3).replace(".",",")+" kN por cm de cordao.",120,130,150,5.4); li+=3.5;
+        }
+      } else if(G.tipoSolda==="PARCIAL"){
+        nt(XL,li,"Garganta minima "+G.awMin.toFixed(1).replace(".",",")+" mm pela Tabela 10, parte menos espessa de "+
+           G.tFina.toFixed(1).replace(".",",")+" mm.",120,130,150,5.4); li+=3.5;
+      } else {
+        nt(XL,li,"Penetracao total: o item 6.2.3 dispensa a verificacao do metal da solda, e sobra o metal base nos dois estados-limite.",120,130,150,5.4); li+=3.5;
+      }
+      if(G.temCarga&&G.tipoSolda==="FILETE"){
+        nt(XL,li,"Para Fsd = "+G.Fsd.toFixed(1).replace(".",",")+" kN: perna necessaria "+
+           (G.dwNecCom===null||G.dwNecCom===undefined?"nenhuma ate 30 mm":(G.dwNecCom.toFixed(1).replace(".",",")+" mm"))+
+           "  -  comprimento necessario "+
+           (G.lwNecCom===null||G.lwNecCom===undefined?("impossivel com esta perna: o efetivo satura em 180.dw"):
+             (G.lwNecCom.toFixed(1).replace(".",",")+" mm por cordao")),20,60,100,5.4); li+=3.5;
+      }
+      if(G.ganhoOn){ nt(XL,li,"Ganho por angulo do item 6.2.5.2.a APLICADO: x"+G.fGanho.toFixed(3).replace(".",",")+
+         " sobre o metal da solda apenas. O metal base nao ganha nada por a forca ser transversal.",150,60,45,5.4); li+=3.5; }
+      if(!G.compOK){ nt(XL,li,"ATENCAO: eletrodo INCOMPATIVEL com o metal base. A classe escolhida nao cobre fy = "+
+         (G.fy*10).toFixed(0)+" MPa, e isso muda o modo de ruptura.",150,60,45,5.4); li+=3.5; }
+      nt(XL,li,"Fora do escopo: solicitacao excentrica no grupo de cordoes, combinacao de cordoes longitudinais e transversais (6.2.5.2.b), verificacao da barra ligada e fadiga.",120,130,150,5.4);
 
     } else if(G.tipo==="excentrica"){
       if(G.MEM&&G.MEM.length){

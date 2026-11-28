@@ -1,8 +1,8 @@
 {
   "meta": {
     "titulo": "ProjectARK · Pré-dimensionamento de Equipamentos",
-    "versao": "2.16.0",
-    "atualizado_em": "2026-11-26",
+    "versao": "2.17.0",
+    "atualizado_em": "2026-11-28",
     "observacao": "Ferramenta de pré-dimensionamento de equipamentos mecânicos. Os resultados são estimativas iniciais (pré-projeto) e não substituem o cálculo detalhado nem a folha de dados do fabricante.",
     "menu": [
       {
@@ -120,7 +120,8 @@
           "Parafuso — tração e cisalhamento",
           "Chapas Tracionadas (emenda parafusada)",
           "Tracionada com Efeito Alavanca (chapa em aba de perfil)",
-          "Excêntrica por Corte (carga fora do CG)"
+          "Excêntrica por Corte (carga fora do CG)",
+          "Solda — filete e chanfro"
         ]
       }
     ],
@@ -181,7 +182,8 @@
         "Tracionada com Efeito Alavanca (chapa em aba de perfil)": "Tension Connection with Prying Action",
         "Excêntrica por Corte (carga fora do CG)": "Eccentric Shear (load off the centroid)",
         "Planta de Carbonização e Pirólise (biomassa, RSU e pneu)": "Carbonization and Pyrolysis Plant (biomass, MSW and tyres)",
-        "Fundação de Equipamento (sapata, estaca e tubulão)": "Equipment Foundation (footing, piles and caisson)"
+        "Fundação de Equipamento (sapata, estaca e tubulão)": "Equipment Foundation (footing, piles and caisson)",
+        "Solda — filete e chanfro": "Weld — fillet and groove"
       }
     }
   },
@@ -248,7 +250,9 @@
       "modelo_en": "Carbonisation and Pyrolysis Plant",
       "resumo_en": "Carbonisation and pyrolysis of biomass, MSW and tyre rubber: energy balance setting the burned charge fraction, seven reactor concepts compared by solid, oil and gas yield, staged condenser, furnace, stack, yard and crew.",
       "grupo_en": "Carbonisation",
-      "subgrupo_en": "Carbonisation and Pyrolysis Plant (biomass, MSW and tyre)"
+      "subgrupo_en": "Carbonisation and Pyrolysis Plant (biomass, MSW and tyre)",
+      "oculto": true,
+      "oculto_motivo": "Retirada do ar em 28/11/2026 a pedido, para melhorias. O código da rotina continua inteiro no index.html; apagar esta chave traz a calculadora de volta."
     },
     {
       "id": "transportador-flexowell",
@@ -1077,7 +1081,26 @@
       "resumo_en": "Bolt group loaded away from its centroid: elastic vector method and instantaneous centre of rotation side by side, plate under shear, axial force and moment, block shear, and the minimum configuration to pass.",
       "grupo_en": "Connections",
       "subgrupo_en": "Eccentric Shear (load off the centroid)"
+    },
+    {
+      "id": "ligacao-solda-filete-chanfro",
+      "grupo": "Ligações",
+      "subgrupo": "Solda — filete e chanfro",
+      "subtipo": "Resistência de cordões de filete e de chanfro de penetração parcial e total, pelos dois caminhos de ruptura",
+      "fabricante": "Pré-dimensionamento",
+      "modelo": "Solda de Filete e de Chanfro",
+      "calculadora": "solda_filete_chanfro",
+      "descricao": "A solda tem duas rupturas possíveis e elas não dependem do mesmo material: a garganta do metal depositado depende do eletrodo, a face de fusão depende do aço da chapa. Qual das duas governa é propriedade do PAR, não de cada um isolado, e é por isso que trocar para um eletrodo mais forte às vezes não compra resistência nenhuma — em A36 com E70 o metal base passa a governar, e todo o ganho do consumível fica na mesa. A calculadora devolve sempre os dois caminhos, diz qual governa e por quanto. No filete, parte da perna e chega à garganta efetiva, que é 29 % menor e é o que de fato resiste: confundir as duas superestima a solda em 41 %. Trata pernas desiguais e arco submerso, onde o 0,707 deixa de valer. Tabela os coeficientes por centímetro de perna para todos os pares eletrodo × aço, que é o que permite decidir o material antes de qualquer geometria. No chanfro, aplica a garganta efetiva da Tabela 6, com o desconto de 3 mm na raiz quando o chanfro fecha abaixo de 60°, separa tensões normais de cisalhamento — que usam coeficientes de ponderação diferentes, 1,25 contra 1,35 — e dispensa a verificação do metal da solda na penetração total, deixando o metal base nos dois estados-limite. O comprimento que entra na conta é o EFETIVO, não o desenhado: abaixo de quatro vezes a perna ou 40 mm só um quarto do cordão conta, acima de 100 vezes a perna a norma corta progressivamente, e acima de 300 vezes o efetivo congela em 180·dw — existe um comprimento a partir do qual alongar o cordão não adiciona nada, e a calculadora encontra esse teto e avisa quando ele foi atingido. Confere perna mínima e máxima, garganta mínima, compatibilidade entre classe do eletrodo e metal base, e acrescenta o cisalhamento da chapa junto ao cordão, para o caso de perna grande em chapa fina em que a face de fusão excede a espessura que realmente resiste. Quando há força aplicada, inverte as equações e devolve a perna e o comprimento necessários, já subidos ao mínimo construtivo. Na perna mínima da Tabela 11 as duas leituras em uso divergem — parte mais fina ou mais espessa —, e em vez de arbitrar em silêncio a calculadora adota a do material de referência, mostra o outro valor quando ele difere e deixa a convenção selecionável. Fora do escopo: carga excêntrica no grupo de cordões, combinação de longitudinais com transversais e fadiga.",
+      "referencia": "Soldas de filete e de chanfro conforme ABNT NBR 8800:2024 item 6.2, com garganta efetiva pelo item 6.2.4 e Tabela 6, resistência do eletrodo pela Tabela A.4, perna mínima pela Tabela 11, garganta mínima de penetração parcial pela Tabela 10, comprimento efetivo pelos limites de 4·dw, 100·dw e 300·dw, ganho opcional por ângulo pelo item 6.2.5.2.a, e coeficientes γa1 = 1,10, γa2 = 1,35, γw1 = 1,25 e γw2 = 1,35.",
+      "resumo": "Resistência de filete e de chanfro pelos dois caminhos de ruptura — metal da solda e metal base —, com garganta efetiva, comprimento efetivo, mínimos de norma e a perna e o comprimento necessários para a força dada.",
+      "normas": [
+        "NBR 8800:2024"
+      ],
+      "modelo_en": "Fillet and Groove Weld",
+      "resumo_en": "Fillet and groove weld strength along both failure paths — weld metal and base metal — with effective throat, effective length, code minimums, and the leg and length required for a given force.",
+      "grupo_en": "Connections",
+      "subgrupo_en": "Weld — fillet and groove"
     }
   ],
-  "versao": "2.16.0"
+  "versao": "2.17.0"
 }
