@@ -1,7 +1,7 @@
 {
   "meta": {
     "titulo": "ProjectARK · Pré-dimensionamento de Equipamentos",
-    "versao": "2.17.0",
+    "versao": "2.18.0",
     "atualizado_em": "2026-11-28",
     "observacao": "Ferramenta de pré-dimensionamento de equipamentos mecânicos. Os resultados são estimativas iniciais (pré-projeto) e não substituem o cálculo detalhado nem a folha de dados do fabricante.",
     "menu": [
@@ -121,7 +121,8 @@
           "Chapas Tracionadas (emenda parafusada)",
           "Tracionada com Efeito Alavanca (chapa em aba de perfil)",
           "Excêntrica por Corte (carga fora do CG)",
-          "Solda — filete e chanfro"
+          "Solda — filete e chanfro",
+          "Chapa Gusset (nó de contraventamento)"
         ]
       }
     ],
@@ -183,7 +184,8 @@
         "Excêntrica por Corte (carga fora do CG)": "Eccentric Shear (load off the centroid)",
         "Planta de Carbonização e Pirólise (biomassa, RSU e pneu)": "Carbonization and Pyrolysis Plant (biomass, MSW and tyres)",
         "Fundação de Equipamento (sapata, estaca e tubulão)": "Equipment Foundation (footing, piles and caisson)",
-        "Solda — filete e chanfro": "Weld — fillet and groove"
+        "Solda — filete e chanfro": "Weld — fillet and groove",
+        "Chapa Gusset (nó de contraventamento)": "Gusset Plate (bracing node)"
       }
     }
   },
@@ -1100,7 +1102,28 @@
       "resumo_en": "Fillet and groove weld strength along both failure paths — weld metal and base metal — with effective throat, effective length, code minimums, and the leg and length required for a given force.",
       "grupo_en": "Connections",
       "subgrupo_en": "Weld — fillet and groove"
+    },
+    {
+      "id": "ligacao-chapa-gusset",
+      "grupo": "Ligações",
+      "subgrupo": "Chapa Gusset (nó de contraventamento)",
+      "subtipo": "Seção de Whitmore à tração e à compressão, com os três métodos de comprimento efetivo lado a lado, e distribuição nas interfaces pelo Método da Força Uniforme",
+      "fabricante": "Pré-dimensionamento",
+      "modelo": "Chapa Gusset de Contraventamento",
+      "calculadora": "gusset",
+      "descricao": "A chapa de nó não é solicitada inteira. A força que chega pela diagonal se espalha a 30° a partir do início da ligação, e só a faixa alcançada por esse cone trabalha: é a seção de Whitmore. A calculadora a constrói com o espalhamento de CADA lado calculado separadamente, o que importa quando os cordões ou as fileiras são desbalanceados — caso em que usar 2·L·tg30° com um comprimento médio erra —, e trunca o cone quando ele passa da borda da chapa, porque o que sai da chapa não resiste. Sobre essa seção verifica tração, por escoamento da seção bruta e ruptura da líquida, e compressão pelo item 5.3. A compressão é o estado-limite que mais reprova gusset, e é onde mora o problema: o raio de giração de uma chapa é a espessura dividida pela raiz de doze, então a esbeltez dispara, e o fator de comprimento efetivo K não tem consenso. Dowswell (2006), a partir de 85 ensaios, propõe K = 1,00 para o vértice não compacto; o AISC LRFD Manual Vol. II de 1995 usava 0,50; Thornton usa 0,65. A calculadora roda os TRÊS sobre a mesma chapa, mostra o resultado de cada um e mede a dispersão entre eles — que numa chapa espessa e curta é zero e numa chapa de 8 mm com 400 mm de comprimento livre passa de 190 %. Escolher um K é do projetista; o que a ferramenta faz é não deixar a escolha invisível. Com o Método da Força Uniforme ligado, reparte a força da diagonal entre a interface com a viga e a interface com o pilar pela condição de momento nulo da AISC Design Guide 29, devolve as quatro componentes, mostra o fechamento do equilíbrio e, quando o centroide real da ligação com a viga não coincide com o necessário, calcula o momento residual que isso introduz. Fecha verificando as duas seções críticas da chapa sob normal, cortante e momento simultâneos, com módulo elástico ou plástico e a forma de interação à escolha — linear, von Mises ou a plástica do AISC. Fora do escopo, de propósito: cisalhamento de bloco, que depende do arranjo completo de furos, governa com frequência em gusset parafusado e tem calculadora própria.",
+      "referencia": "Chapa de nó conforme ABNT NBR 8800:2024 itens 5.2 e 5.3, com seção de Whitmore a 30°, fatores de comprimento efetivo de Dowswell (AISC Engineering Journal 2Q/2006), do AISC LRFD Manual Vol. II (1995) e de Thornton (1984), e Método da Força Uniforme da AISC Design Guide 29. Coeficientes γa1 = 1,10 e γa2 = 1,35.",
+      "resumo": "Chapa de nó de contraventamento: seção de Whitmore à tração e à compressão, os três métodos de K lado a lado com a dispersão medida, e a força da diagonal repartida nas interfaces com a viga e o pilar.",
+      "normas": [
+        "NBR 8800:2024",
+        "AISC DG 29",
+        "AISC EJ 2006"
+      ],
+      "modelo_en": "Bracing Gusset Plate",
+      "resumo_en": "Bracing gusset plate: Whitmore section in tension and compression, the three effective-length methods side by side with the spread measured, and the brace force distributed to the beam and column interfaces.",
+      "grupo_en": "Connections",
+      "subgrupo_en": "Gusset Plate (bracing node)"
     }
   ],
-  "versao": "2.17.0"
+  "versao": "2.18.0"
 }

@@ -13976,6 +13976,788 @@ function soldaCroqui(G){
   return D;
 }
 
+/* ============================================================================
+   CHAPA GUSSET — seção de Whitmore, flambagem e Método da Força Uniforme
+   ----------------------------------------------------------------------------
+   ABNT NBR 8800:2024 itens 5.2 e 5.3 para a chapa, com a seção de Whitmore e os
+   fatores de comprimento efetivo da literatura de chapas gusset, e o Método da
+   Força Uniforme do AISC para distribuir a força da diagonal nas interfaces com
+   a viga e com o pilar.
+
+   Três coisas que esta calculadora não arbitra sozinha, porque o material de
+   referência diz expressamente que são escolha do projetista:
+
+   1. O FATOR K da flambagem. Dowswell (2006) e a prática anterior do AISC dão
+      valores DIFERENTES para a mesma chapa — vértice não compacto é K = 1,00
+      num e K = 0,50 no outro, o dobro de esbeltez efetiva. A calculadora traz
+      os dois, mais o K = 0,65 de Thornton, e deixa o projetista escolher.
+   2. A base do MOMENTO nas seções críticas: módulo elástico W ou plástico Z.
+   3. A forma da INTERAÇÃO entre força normal, cortante e momento: linear
+      conservadora, von Mises ou a interação plástica do AISC.
+
+   E uma coisa que ela não faz: cisalhamento de bloco. Depende do arranjo
+   completo de furos e já tem calculadora própria, a de chapas tracionadas.
+   Num gusset parafusado o bloco governa com frequência — rode lá também.
+   ========================================================================== */
+
+var GU_TG30 = Math.tan(30 * Math.PI / 180);   /* 0,577350… o espalhamento */
+
+/* Aços estruturais usuais, fy e fu em kN/cm2. */
+var GU_ACO=[
+ {v:"A36",  t:"ASTM A36 / MR250",         fy:25.0, fu:40.0},
+ {v:"A572", t:"ASTM A572 Gr.50 / AR350",  fy:34.5, fu:45.0},
+ {v:"A588", t:"ASTM A588 / AR350 COR",    fy:34.5, fu:48.5},
+ {v:"OUTRO",t:"Outro — informar fy e fu", fy:null, fu:null}
+];
+function guAco(v){ for(var i=0;i<GU_ACO.length;i++) if(GU_ACO[i].v===v) return GU_ACO[i]; return GU_ACO[0]; }
+
+/* --------------------------------------------------------------------------
+   FATORES DE COMPRIMENTO EFETIVO — três conjuntos, e eles divergem.
+
+   DOWSWELL (2006), "Effective Length Factors for Gusset Plate Buckling",
+   AISC Engineering Journal 2Q/2006, Tabela 7 — os valores propostos a partir
+   de 85 ensaios. A chapa de vértice COMPACTA não precisa de verificação de
+   flambagem: o estado-limite aplicável é o escoamento.
+
+   AISC LRFD Manual Vol. II (1995), reproduzido na Tabela 1 do mesmo artigo —
+   é a prática anterior, e é o outro lado da divergência.
+
+   THORNTON (1984) — K = 0,65 com lavg e espalhamento a 30°, conforme citado
+   em AISC Engineering Journal 3Q/2019.
+
+   Cada K vem casado com um COMPRIMENTO, e trocar um sem o outro não faz
+   sentido: K = 0,6 do vértice estendido é para l1, não para a média.
+   -------------------------------------------------------------------------- */
+var GU_CONFIG=[
+ {v:"VC",  t:"Vértice COMPACTO — chapa de canto, espessa",        croq:"vertice"},
+ {v:"VNC", t:"Vértice NÃO COMPACTO — chapa de canto, esbelta",    croq:"vertice"},
+ {v:"VE",  t:"Vértice ESTENDIDO — canto com prolongamento",       croq:"estendido"},
+ {v:"UD",  t:"UMA DIAGONAL — chapa ligada a um só elemento",      croq:"umadiag"},
+ {v:"CH",  t:"CHEVRON — duas diagonais na mesma chapa",           croq:"chevron"}
+];
+function guConfig(v){ for(var i=0;i<GU_CONFIG.length;i++) if(GU_CONFIG[i].v===v) return GU_CONFIG[i]; return GU_CONFIG[1]; }
+
+/* K e comprimento por método × configuração.
+   L: "avg" = média de l1, l2 e l3 · "l1" = comprimento ao longo do eixo da
+   diagonal · null = o método não cobre este caso.
+   K = null com escoa:true significa "não verificar flambagem".              */
+var GU_KTAB={
+  DOWS:{ nome:"Dowswell (2006) — AISC EJ 2Q/2006, Tabela 7",
+         VC:{K:null,L:null,escoa:true}, VNC:{K:1.00,L:"avg"}, VE:{K:0.60,L:"l1"},
+         UD:{K:0.70,L:"l1"}, CH:{K:0.75,L:"l1"} },
+  AISC95:{ nome:"AISC LRFD Manual Vol. II (1995) — prática anterior",
+         VC:{K:0.50,L:"avg"}, VNC:{K:0.50,L:"avg"}, VE:{K:0.50,L:"avg"},
+         UD:{K:1.20,L:"l1"}, CH:{K:null,L:null} },
+  THOR:{ nome:"Thornton (1984) — K = 0,65 com lavg",
+         VC:{K:0.65,L:"avg"}, VNC:{K:0.65,L:"avg"}, VE:{K:0.65,L:"avg"},
+         UD:{K:0.65,L:"avg"}, CH:{K:0.65,L:"avg"} }
+};
+
+function gussetCalc(){
+  var GA1=1.10, GA2=1.35, E=20000;          /* kN/cm2 */
+
+  /* ===================== 1. ENTRADAS ===================== */
+  var Psd   = num("guPsd");   if(!isFinite(Psd)||Psd<0) Psd=0;
+  var sentido = selv("guSentido","AMBOS");  /* TRA | COMP | AMBOS */
+  var teta  = num("guTeta");                /* graus, a partir da VERTICAL */
+  var conex = selv("guConex","SOLD");       /* SOLD | PARAF */
+  var b0    = num("guB0");                  /* mm */
+  var Lc1   = num("guLc1"), Lc2=num("guLc2");
+  var trunc = num("guTrunc"); if(!isFinite(trunc)||trunc<0) trunc=0;
+  var setb  = num("guSetback"); if(!isFinite(setb)||setb<0) setb=0;
+
+  var t     = num("guT");                   /* mm */
+  var acoV  = selv("guAco","A36"), ACO=guAco(acoV);
+  var fyIn  = num("guFy"), fuIn=num("guFu");
+  var Ct    = num("guCt");    if(!isFinite(Ct)||Ct<=0) Ct=1.0;
+  var nFur  = num("guNfuros");if(!isFinite(nFur)||nFur<0) nFur=0; nFur=Math.round(nFur);
+  var dbF   = num("guDb");    if(!isFinite(dbF)||dbF<0) dbF=0;
+
+  var metK  = selv("guMetK","DOWS");
+  var cfgV  = selv("guCfg","VNC"), CFG=guConfig(cfgV);
+  var Kin   = num("guK");     if(!isFinite(Kin)||Kin<0) Kin=0;   /* 0 = do método */
+  var l1    = num("guL1"), l2=num("guL2"), l3=num("guL3");
+  var Ldir  = num("guLdir");  if(!isFinite(Ldir)||Ldir<0) Ldir=0;
+  var Q     = num("guQ");     if(!isFinite(Q)||Q<=0||Q>1) Q=1.0;
+  var lfg   = num("guLfg");   if(!isFinite(lfg)||lfg<0) lfg=0;
+
+  var ufm   = selv("guUFM","SIM");
+  var dViga = num("guDviga"), dPil=num("guDpilar");
+  var alfaR = num("guAlfa"),  betaR=num("guBeta");
+  var Lb    = num("guLb"),    Lcol=num("guLcol");
+  var inter = selv("guInter","LIN");
+  var baseM = selv("guMom","EL");
+
+  if(!isFinite(l1)||l1<0) l1=0;
+  if(!isFinite(l2)||l2<0) l2=0;
+  if(!isFinite(l3)||l3<0) l3=0;
+
+  var req=[{id:"guTeta",v:teta,min:0,max:89.9},
+           {id:"guB0",v:b0,gt:0,lt:20000},
+           {id:"guLc1",v:Lc1,min:0,lt:20000},{id:"guLc2",v:Lc2,min:0,lt:20000},
+           {id:"guT",v:t,gt:0,lt:300}];
+  if(ufm==="SIM") req=req.concat([
+    {id:"guDviga",v:dViga,gt:0,lt:5000},{id:"guDpilar",v:dPil,gt:0,lt:5000},
+    {id:"guAlfa",v:alfaR,min:0,lt:20000},{id:"guBeta",v:betaR,min:0,lt:20000},
+    {id:"guLb",v:Lb,gt:0,lt:20000},{id:"guLcol",v:Lcol,gt:0,lt:20000}]);
+  if(!reqOK(req)) return null;
+
+  var fy=(acoV==="OUTRO")?fyIn:ACO.fy, fu=(acoV==="OUTRO")?fuIn:ACO.fu;
+  if(acoV==="OUTRO"){
+    if(!reqOK([{id:"guFy",v:fyIn,gt:0,lt:200},{id:"guFu",v:fuIn,gt:0,lt:250}])) return null;
+    if(!reqOK([{id:"guFu",v:fuIn,gt:fyIn-1e-9}])) return null;
+  }
+  if(Lc1+Lc2<=0){
+    CALC_ERRO="Os dois comprimentos de transferência estão zerados. Pelo menos uma das duas linhas — cordão de solda ou fileira de parafusos — precisa ter comprimento, senão não há seção de Whitmore.";
+    return null;
+  }
+
+  var tcm=t/10;
+
+  /* ===================== 2. SEÇÃO DE WHITMORE ===================== */
+  /* A tensão se espalha a 30° a partir do início de cada linha de
+     transferência. Com as duas linhas de comprimentos diferentes — o caso dos
+     cordões desbalanceados em cantoneira — cada lado abre o SEU espalhamento,
+     e a largura é a soma. Não é 2·L·tg30 quando os dois lados diferem.     */
+  var esp1=Lc1*GU_TG30, esp2=Lc2*GU_TG30;
+  var lwTeo=b0+esp1+esp2;                    /* mm */
+  var truncado=(trunc>0&&lwTeo>trunc+1e-9);
+  var lw=truncado?trunc:lwTeo;               /* mm */
+  var perdaTrunc=truncado?(lwTeo-trunc):0;
+
+  var Ag=(lw/10)*tcm;                        /* cm2 */
+  var dd=(dbF>0)?(dbF+3.5):0;                /* furo fictício, mm */
+  var An=Ag-nFur*(dd/10)*tcm;  if(An<0) An=0;
+  var Ae=Ct*An;
+  var temFuros=(nFur>0&&dd>0);
+
+  /* ===================== 3. TRAÇÃO ===================== */
+  var NtEsb=Ag*fy/GA1;                       /* escoamento da seção bruta */
+  var NtRsl=Ae*fu/GA2;                       /* ruptura da seção líquida  */
+  var NtRd=Math.min(NtEsb,NtRsl);
+  var govT=(NtEsb<=NtRsl)?"escoamento da seção bruta":"ruptura da seção líquida";
+
+  /* ===================== 4. COMPRESSÃO ===================== */
+  /* Seção retangular esbelta: o raio de giração é o da espessura, t/√12, e é
+     por isso que gusset flamba tão cedo — a esbeltez cresce com 1/t.       */
+  var rg=tcm/Math.sqrt(12);
+  var lavg=(l1+l2+l3)/3;                     /* mm */
+  var KT=GU_KTAB[metK]||GU_KTAB.DOWS;
+  var caso=KT[cfgV]||{K:null,L:null};
+  var escoaGov=!!caso.escoa;
+  var Kmet=caso.K, Lmet=caso.L;
+  var metCobre=(Kmet!==null||escoaGov);
+
+  var K=(Kin>0)?Kin:Kmet;
+  var Lmm=(Ldir>0)?Ldir:((Lmet==="avg")?lavg:((Lmet==="l1")?l1:0));
+  var Lquem=(Ldir>0)?"informado diretamente"
+            :((Lmet==="avg")?("lavg = (l1+l2+l3)/3"):((Lmet==="l1")?"l1":"—"));
+
+  var esbel=null, lam0=null, chi=null, NcRd=null, curto=false, semFlamb=false, semL=false;
+  if(escoaGov&&Kin<=0){
+    semFlamb=true; NcRd=Q*Ag*fy/GA1;
+  } else if(K===null||!(K>0)){
+    NcRd=null;                               /* método não cobre a configuração */
+  } else if(!(Lmm>0)){
+    semL=true; NcRd=null;
+  } else {
+    esbel=K*(Lmm/10)/rg;
+    if(esbel<=25){ curto=true; chi=1; NcRd=Q*Ag*fy/GA1; }
+    else {
+      lam0=(esbel/Math.PI)*Math.sqrt(Q*fy/E);
+      chi=(lam0<=1.5)?Math.pow(0.658,lam0*lam0):(0.877/(lam0*lam0));
+      NcRd=chi*Q*Ag*fy/GA1;
+    }
+  }
+
+  /* Tabela comparativa dos três métodos, na configuração escolhida. É o
+     coração da divergência: mostrar os três ao mesmo tempo é mais honesto do
+     que escolher um e calar.                                               */
+  var TABK=[],mk;
+  for(mk in GU_KTAB){
+    if(!GU_KTAB.hasOwnProperty(mk)) continue;
+    var c2=GU_KTAB[mk][cfgV]||{K:null,L:null};
+    var L2mm=(c2.L==="avg")?lavg:((c2.L==="l1")?l1:0);
+    var N2=null, e2=null, ch2=null, la2=null;
+    if(c2.escoa){ N2=Q*Ag*fy/GA1; }
+    else if(c2.K!==null&&L2mm>0){
+      e2=c2.K*(L2mm/10)/rg;
+      if(e2<=25){ ch2=1; N2=Q*Ag*fy/GA1; }
+      else { la2=(e2/Math.PI)*Math.sqrt(Q*fy/E);
+             ch2=(la2<=1.5)?Math.pow(0.658,la2*la2):(0.877/(la2*la2));
+             N2=ch2*Q*Ag*fy/GA1; }
+    }
+    TABK.push({m:mk,nome:GU_KTAB[mk].nome,K:c2.K,Lt:c2.L,Lmm:L2mm,escoa:!!c2.escoa,
+               esbel:e2,lam0:la2,chi:ch2,N:N2,sel:(mk===metK)});
+  }
+
+  /* Dispersão entre os métodos NESTA chapa. Dizer "as fontes divergem" sem
+     quantificar não ajuda: o desacordo vai de zero, em chapa grossa e curta
+     onde todos caem na faixa dispensada, a mais do que o dobro em chapa
+     esbelta. O número abaixo mede o desacordo no caso que está na tela.   */
+  var Nmin=Infinity, Nmax=-Infinity, nComp=0;
+  for(i=0;i<TABK.length;i++){ var Nv=TABK[i].N;
+    if(Nv!==null&&isFinite(Nv)){ nComp++; if(Nv<Nmin)Nmin=Nv; if(Nv>Nmax)Nmax=Nv; } }
+  var disp=(nComp>1&&Nmin>0&&isFinite(Nmax))?((Nmax/Nmin-1)*100):0;
+  if(!isFinite(Nmin)) Nmin=null;
+  if(!isFinite(Nmax)) Nmax=null;
+
+  /* Esbeltez da borda livre — recomendação de detalhamento da literatura de
+     chapas gusset, não exigência da NBR. Acima do limite, enrijecer a borda. */
+  var lfgLim=0.75*Math.sqrt(E/fy), lfgRaz=null, lfgOK=true;
+  if(lfg>0){ lfgRaz=(lfg/10)/tcm; lfgOK=(lfgRaz<=lfgLim+1e-9); }
+
+  /* ===================== 5. VERIFICAÇÃO DA DIAGONAL ===================== */
+  var verT=(sentido==="TRA"||sentido==="AMBOS")&&Psd>0;
+  var verC=(sentido==="COMP"||sentido==="AMBOS")&&Psd>0;
+  var rT=(verT&&NtRd>0)?Psd/NtRd:0;
+  var rC=(verC&&NcRd>0)?Psd/NcRd:0;
+  var okT=!verT||(rT<=1.0), okC=!verC||(NcRd!==null&&rC<=1.0);
+  var RdWhit=verC?((NcRd===null)?NtRd:Math.min(NtRd,NcRd)):NtRd;
+  var govWhit=verC&&NcRd!==null&&NcRd<NtRd ? "flambagem da seção de Whitmore" : govT;
+
+  /* ===================== 6. MÉTODO DA FORÇA UNIFORME ===================== */
+  /* A condição de ausência de momentos nas interfaces, literal na AISC Design
+     Guide 29:  α − β·tgθ = eb·tgθ − ec.  Rearranjada, ela diz que
+     tgθ = (α+ec)/(β+eb), e é dela que saem as quatro componentes: as
+     resultantes das duas interfaces passam pelo ponto de trabalho, e por isso
+     o equilíbrio de momentos fecha sozinho.                                 */
+  var U=null;
+  if(ufm==="SIM"&&Psd>0){
+    var eb=(dViga/2)/10, ec=(dPil/2)/10;     /* cm */
+    var tgT=Math.tan(teta*Math.PI/180);
+    var aR=alfaR/10, bR=betaR/10;            /* cm */
+    var aIdeal=eb*tgT-ec+bR*tgT;             /* α que zera os momentos */
+    var r=Math.sqrt((aIdeal+ec)*(aIdeal+ec)+(bR+eb)*(bR+eb));
+    var Hb=(r>0)?Psd*aIdeal/r:0, Vb=(r>0)?Psd*eb/r:0;
+    var Hc=(r>0)?Psd*ec/r:0,     Vc=(r>0)?Psd*bR/r:0;
+    var somaV=Vb+Vc, somaH=Hb+Hc;
+    var alvoV=Psd*Math.cos(teta*Math.PI/180), alvoH=Psd*Math.sin(teta*Math.PI/180);
+    var resV=Math.abs(somaV-alvoV), resH=Math.abs(somaH-alvoH);
+    var desvio=aR-aIdeal;                    /* cm, + = centroide além do ideal */
+    var Mb=Math.abs(Vb*desvio);              /* kN·cm na interface com a viga */
+    var aNeg=(aIdeal<0);
+
+    /* Seções críticas da chapa nas duas interfaces */
+    var Abv=(Lb/10)*tcm, Abc=(Lcol/10)*tcm;              /* cm2 */
+    var Wv=tcm*(Lb/10)*(Lb/10)/6, Zv=tcm*(Lb/10)*(Lb/10)/4;
+    var Mv=(baseM==="PL")?Zv:Wv;
+    var VrdV=0.60*Abv*fy/GA1, NrdV=Abv*fy/GA1, MrdV=Mv*fy/GA1;
+    var VrdC=0.60*Abc*fy/GA1, NrdC=Abc*fy/GA1;
+
+    function interac(N,V,M,Nr,Vr,Mr,A,W){
+      var rn=(Nr>0)?Math.abs(N)/Nr:0, rv=(Vr>0)?Math.abs(V)/Vr:0,
+          rm=(Mr>0)?Math.abs(M)/Mr:0;
+      if(inter==="LIN")  return {v:rn+rv+rm, eq:"N/NRd + V/VRd + M/MRd", rn:rn,rv:rv,rm:rm};
+      if(inter==="PLAST")return {v:rm+rn*rn+Math.pow(rv,4),
+                                 eq:"M/MRd + (N/NRd)² + (V/VRd)⁴", rn:rn,rv:rv,rm:rm};
+      /* von Mises sobre as tensões, comparado com fy/γa1 */
+      var sig=(A>0)?(Math.abs(N)/A):0; if(W>0) sig+=Math.abs(M)/W;
+      var tau=(A>0)?(Math.abs(V)/A):0;
+      var vm=Math.sqrt(sig*sig+3*tau*tau), lim=fy/GA1;
+      return {v:(lim>0)?vm/lim:0, eq:"√(σ² + 3τ²) ≤ fy/γa1",
+              rn:rn,rv:rv,rm:rm, sig:sig, tau:tau, vm:vm, lim:lim};
+    }
+    var IV=interac(Vb,Hb,Mb,NrdV,VrdV,MrdV,Abv,Wv);
+    var IC=interac(Hc,Vc,0,  NrdC,VrdC,1e9, Abc,0);
+
+    U={eb:eb,ec:ec,tgT:tgT,aR:aR,bR:bR,aIdeal:aIdeal,desvio:desvio,aNeg:aNeg,r:r,
+       Hb:Hb,Vb:Vb,Hc:Hc,Vc:Vc,somaV:somaV,somaH:somaH,alvoV:alvoV,alvoH:alvoH,
+       resV:resV,resH:resH,Mb:Mb,
+       Lb:Lb,Lcol:Lcol,Abv:Abv,Abc:Abc,Wv:Wv,Zv:Zv,Mv:Mv,
+       VrdV:VrdV,NrdV:NrdV,MrdV:MrdV,VrdC:VrdC,NrdC:NrdC,
+       IV:IV,IC:IC,okV:(IV.v<=1.0),okC2:(IC.v<=1.0)};
+  }
+
+  var okUFM=(U===null)||(U.okV&&U.okC2);
+  /* Duas categorias, e misturá-las mente para os dois lados. REPROVADO é
+     estado-limite excedido. A truncagem já está embutida no cálculo e a
+     esbeltez de borda livre é recomendação de detalhamento, não exigência da
+     NBR: as duas viram RESSALVA, não reprovação.                          */
+  var okNorma=okT&&okC&&okUFM&&(!verC||NcRd!==null);
+  var okTudo=okNorma&&lfgOK&&!truncado;
+
+  /* ===================== 7. MEMORIAL ===================== */
+  function vt(x,d){
+    if(x===null||x===undefined||!isFinite(x)) return "—";
+    var s=x.toFixed(d===undefined?2:d),pt=s.split("."),ii=pt[0],sg="";
+    if(ii.charAt(0)==="-"){sg="-";ii=ii.slice(1);}
+    ii=ii.replace(/\B(?=(\d{3})+(?!\d))/g,".");
+    return sg+ii+(pt[1]?(","+pt[1]):"");
+  }
+  function st(ok){ return ok?"APROVADO":"REPROVADO"; }
+  var INTT={LIN:"linear conservadora",PLAST:"plástica do AISC",VM:"von Mises"}[inter];
+
+  var MEM=[
+   ["1","Chapa e aço","espessura e material",
+      "t = "+vt(t,1)+" mm   ·   "+(acoV==="OUTRO"?"informado":ACO.t)+
+      "   ·   fy = "+vt(fy,2)+"   ·   fu = "+vt(fu,2)+" kN/cm²","—","—"],
+   ["1","Ligação da diagonal",(conex==="SOLD"?"soldada":"parafusada"),
+      "b0 = "+vt(b0,1)+" mm   ·   linhas de "+vt(Lc1,1)+" e "+vt(Lc2,1)+" mm",
+      "diagonal a "+vt(teta,1)+"° da vertical","—"],
+   ["2","LARGURA DE WHITMORE","lw = b0 + L1·tg30° + L2·tg30°",
+      "lw = "+vt(b0,1)+" + "+vt(esp1,1)+" + "+vt(esp2,1)+" = "+vt(lwTeo,1)+" mm",
+      (trunc>0)?("limitada pela chapa a "+vt(trunc,1)+" mm"):"sem truncagem declarada",
+      truncado?"VERIFICAR":"APROVADO"],
+   ["2","Áreas da seção de Whitmore","Ag = lw·t"+(temFuros?"   ·   An = Ag − n·dd·t":""),
+      "Ag = "+vt(Ag,3)+" cm²"+(temFuros?("   ·   An = "+vt(An,3)+"   ·   Ae = "+vt(Ae,3)+" cm²"):""),
+      temFuros?(nFur+" furo(s) de dd = "+vt(dd,2)+" mm   ·   Ct = "+vt(Ct,2)):("sem furos na seção   ·   Ct = "+vt(Ct,2)),"—"],
+   ["3","Tração — escoamento da seção bruta","Nt,Rd = Ag·fy/γa1",vt(NtEsb,2)+" kN","γa1 = 1,10",
+      (govT.indexOf("escoamento")===0)?"GOVERNA":"—"],
+   ["3","Tração — ruptura da seção líquida","Nt,Rd = Ct·An·fu/γa2",vt(NtRsl,2)+" kN","γa2 = 1,35",
+      (govT.indexOf("ruptura")===0)?"GOVERNA":"—"]
+  ];
+  if(verT) MEM.push(["3","Verificação à TRAÇÃO","Psd / Nt,Rd",
+      vt(Psd,2)+" / "+vt(NtRd,2)+" = "+vt(rT,3),"≤ 1,00",st(okT)]);
+
+  MEM.push(["4","Configuração da chapa",CFG.t.replace(/ —.*/,""),
+      KT.nome.replace(/ —.*/,""),
+      metCobre?("K = "+(escoaGov?"escoamento governa":vt(Kmet,2))+
+                (Lmet?("   com   "+(Lmet==="avg"?"lavg":"l1")):""))
+              :"este método não cobre esta configuração",
+      metCobre?"—":"VERIFICAR"]);
+  MEM.push(["4","Raio de giração e esbeltez","r = t/√12   ·   KL/r",
+      "r = "+vt(rg,4)+" cm"+(esbel!==null?("   ·   KL/r = "+vt(esbel,1)):"   ·   —"),
+      (esbel===null)?"flambagem não verificada":(curto?"KL/r ≤ 25: sem redução por flambagem":"item 5.3"),
+      "—"]);
+  if(NcRd!==null) MEM.push(["4","COMPRESSÃO — Nc,Rd",
+      semFlamb?"Q·Ag·fy/γa1  (vértice compacto: escoamento)"
+      :(curto?"Q·Ag·fy/γa1  (KL/r ≤ 25)":"χ·Q·Ag·fy/γa1"),
+      vt(NcRd,2)+" kN"+(chi!==null&&!curto&&!semFlamb?("   ·   χ = "+vt(chi,4)+"   ·   λ0 = "+vt(lam0,4)):""),
+      "K = "+vt(K,2)+(Lmm>0?("   ·   L = "+vt(Lmm,1)+" mm ("+Lquem+")"):""),
+      (verC&&NcRd<NtRd)?"GOVERNA":"—"]);
+  else MEM.push(["4","COMPRESSÃO — Nc,Rd","não calculada",
+      semL?"falta o comprimento de flambagem":"o método escolhido não cobre esta configuração",
+      "informe K e L à mão, ou troque de método",verC?"REPROVADO":"VERIFICAR"]);
+  if(verC&&NcRd!==null) MEM.push(["4","Verificação à COMPRESSÃO","Psd / Nc,Rd",
+      vt(Psd,2)+" / "+vt(NcRd,2)+" = "+vt(rC,3),"≤ 1,00",st(okC)]);
+  if(lfg>0) MEM.push(["4","Esbeltez da borda livre","lfg/t contra 0,75·√(E/fy)",
+      vt(lfgRaz,1)+" contra "+vt(lfgLim,1),
+      "recomendação de detalhamento, não exigência da NBR",lfgOK?"APROVADO":"VERIFICAR"]);
+
+  if(U){
+    MEM.push(["5","Força Uniforme — geometria","eb = dviga/2   ·   ec = dpilar/2",
+      "eb = "+vt(U.eb,2)+" cm   ·   ec = "+vt(U.ec,2)+" cm",
+      "α̅ = "+vt(U.aR,2)+" cm   ·   β̅ = "+vt(U.bR,2)+" cm","—"]);
+    MEM.push(["5","α que anula os momentos","α = eb·tgθ − ec + β·tgθ",
+      "α = "+vt(U.aIdeal,2)+" cm = "+vt(U.aIdeal*10,1)+" mm",
+      "α̅ informado = "+vt(U.aR,2)+" cm   ·   desvio "+vt(U.desvio,2)+" cm",
+      U.aNeg?"REPROVADO":(Math.abs(U.desvio)>0.5?"VERIFICAR":"APROVADO")]);
+    MEM.push(["5","Componentes nas interfaces","r = √((α+ec)² + (β+eb)²) = "+vt(U.r,2)+" cm",
+      "viga: Hb = "+vt(U.Hb,1)+" · Vb = "+vt(U.Vb,1)+" kN   ‖   pilar: Hc = "+vt(U.Hc,1)+" · Vc = "+vt(U.Vc,1)+" kN",
+      "fechamento: ΣV = "+vt(U.somaV,2)+" contra P·cosθ = "+vt(U.alvoV,2)+
+      "   ·   ΣH = "+vt(U.somaH,2)+" contra P·senθ = "+vt(U.alvoH,2),
+      (U.resV<1e-6&&U.resH<1e-6)?"APROVADO":"VERIFICAR"]);
+    if(U.Mb>1e-9) MEM.push(["5","Momento por excentricidade","Mb = Vb·|α̅ − α|",
+      vt(U.Mb,1)+" kN·cm = "+vt(U.Mb/100,2)+" kN·m",
+      "aparece na interface com a VIGA porque α̅ ≠ α","VERIFICAR"]);
+    MEM.push(["6","Seção crítica na VIGA","interação "+INTT+":  "+U.IV.eq,
+      vt(U.IV.v,3)+"   (N "+vt(U.IV.rn,3)+" · V "+vt(U.IV.rv,3)+" · M "+vt(U.IV.rm,3)+")",
+      "comprimento "+vt(U.Lb,1)+" mm   ·   momento pelo módulo "+(baseM==="PL"?"PLÁSTICO Z":"ELÁSTICO W"),
+      st(U.okV)]);
+    MEM.push(["6","Seção crítica no PILAR","interação "+INTT+":  "+U.IC.eq,
+      vt(U.IC.v,3)+"   (N "+vt(U.IC.rn,3)+" · V "+vt(U.IC.rv,3)+")",
+      "comprimento "+vt(U.Lcol,1)+" mm   ·   sem momento se β̅ = β",st(U.okC2)]);
+  }
+
+  var nR=0,nV=0; MEM.forEach(function(m){ if(m[5]==="REPROVADO")nR++; else if(m[5]==="VERIFICAR")nV++; });
+
+  /* ===================== 8. SAÍDA ===================== */
+  var OUT=[
+    {sec:"MEMORIAL DE CÁLCULO — entrada · equação · resultado · critério · status"},
+    {k:"VEREDITO",v:(okNorma?(okTudo?"✓ chapa gusset APROVADA":"○ chapa gusset APROVADA COM RESSALVA")
+                             :"⚠ chapa gusset REPROVADA")+
+       "   ·   lw = "+vt(lw,1)+" mm   ·   Rd = "+vt(RdWhit,1)+" kN   ·   governa "+govWhit+
+       "   ·   "+nV+" item(ns) a confirmar   ·   "+MEM.length+" verificações",hi:!okNorma}
+  ].concat(MEM.map(function(m){
+      var lb=({APROVADO:"✓ APROVADO",REPROVADO:"⚠ REPROVADO",VERIFICAR:"○ A VERIFICAR",GOVERNA:"◄ GOVERNA","—":"—"})[m[5]];
+      if(lb===undefined) lb=m[5];
+      return {k:m[0]+".  "+m[1],v:m[3]+"   ‖   critério: "+m[4]+"   ‖   "+lb,hi:(m[5]==="REPROVADO")};
+  })).concat([
+    {sec:"1 — A SEÇÃO DE WHITMORE"},
+    {k:"LARGURA EFETIVA  lw",v:vt(lw,1)+" mm   =   b0 "+vt(b0,1)+" + "+vt(Lc1,1)+"·tg30° + "+vt(Lc2,1)+
+       "·tg30°   =   "+vt(b0,1)+" + "+vt(esp1,1)+" + "+vt(esp2,1)+" = "+vt(lwTeo,1)+" mm"+
+       (truncado?("   ⚠ TRUNCADA para "+vt(trunc,1)+" mm"):""),hi:true},
+    {k:"Por que 30°, e por que cada lado tem o seu",v:
+       "A força que chega pela diagonal não solicita a chapa inteira: ela se espalha a partir do início da ligação num cone de 30° para cada lado, e só a faixa alcançada por esse cone trabalha. É essa faixa, medida perpendicular à força no FIM da ligação, que é a seção de Whitmore. "+
+       ((Math.abs(Lc1-Lc2)>1e-9)
+         ? ("Aqui as duas linhas de transferência têm comprimentos diferentes — "+vt(Lc1,1)+" e "+vt(Lc2,1)+" mm —, então cada lado abre o seu próprio espalhamento: "+vt(esp1,1)+" mm de um lado e "+vt(esp2,1)+" do outro. Usar 2·L·tg30° com um L médio erraria aqui, e é o engano mais comum em ligação de cantoneira com cordões desbalanceados.")
+         : "Com as duas linhas iguais o espalhamento é simétrico e lw = b0 + 2·L·tg30°.")},
+    {k:(truncado?"⚠ ":"")+"Truncagem pelas bordas",v:truncado
+       ? ("O cone de 30° pede "+vt(lwTeo,1)+" mm de largura e a chapa só oferece "+vt(trunc,1)+
+          " mm: "+vt(perdaTrunc,1)+" mm do espalhamento caem FORA da chapa e não contam. A calculadora já truncou, o que reduz a resistência em "+
+          vt((1-lw/lwTeo)*100,1)+" %. Vale conferir se a parte que escapa não cai sobre a alma de um elemento adjacente, caso em que parte dela pode ser recuperada — mas isso é julgamento, não conta.")
+       : ("Nenhuma truncagem declarada: o cone de 30° cabe inteiro na chapa. Se não couber, informe a largura disponível no campo de truncagem — o espalhamento que sai da chapa não resiste, e ignorar isso superestima a seção."),hi:truncado},
+
+    {sec:"2 — TRAÇÃO"},
+    {k:"Escoamento da seção bruta",v:vt(NtEsb,2)+" kN   =   Ag·fy/γa1 = "+vt(Ag,3)+"·"+vt(fy,2)+"/1,10"+
+       ((govT.indexOf("escoamento")===0)?"   ◄ GOVERNA":""),hi:(govT.indexOf("escoamento")===0)},
+    {k:"Ruptura da seção líquida",v:vt(NtRsl,2)+" kN   =   Ct·An·fu/γa2 = "+vt(Ct,2)+"·"+vt(An,3)+"·"+vt(fu,2)+"/1,35"+
+       (temFuros?"":"   (sem furos: An = Ag)")+((govT.indexOf("ruptura")===0)?"   ◄ GOVERNA":""),
+       hi:(govT.indexOf("ruptura")===0)},
+
+    {sec:"3 — COMPRESSÃO E A DIVERGÊNCIA DO K"},
+    {k:"Raio de giração",v:"r = t/√12 = "+vt(rg,4)+" cm   —   a chapa flamba pela espessura, e o raio de giração cai junto com ela. "+
+       "Dobrar a espessura dobra a área mas QUADRUPLICA a rigidez à flambagem, e é por isso que gusset comprimido quase nunca se resolve aumentando a chapa um milímetro."},
+    {k:(NcRd===null?"⚠ ":"")+"RESISTÊNCIA À COMPRESSÃO  Nc,Rd",v:(NcRd===null)
+       ? (semL
+          ? "não calculada: o comprimento de flambagem está zerado. Informe l1, l2 e l3, ou L diretamente."
+          : "não calculada: "+KT.nome.replace(/ —.*/,"")+" não cobre a configuração "+CFG.t.replace(/ —.*/,"")+". Escolha outro método, ou informe K e L à mão.")
+       : (vt(NcRd,2)+" kN"+
+          (semFlamb?"   —   vértice COMPACTO: pelo Dowswell o estado-limite aplicável é o escoamento, e não há verificação de flambagem"
+          :(curto?("   —   KL/r = "+vt(esbel,1)+" ≤ 25: a norma dispensa a redução")
+          :("   =   χ·Q·Ag·fy/γa1   com   KL/r = "+vt(esbel,1)+"   ·   λ0 = "+vt(lam0,4)+"   ·   χ = "+vt(chi,4))))),
+       hi:true},
+    {k:"⚠ O K DO GUSSET É ONDE AS FONTES BRIGAM",v:
+       "Não existe um K consensual para chapa gusset, e a diferença não é de segundo decimal. Para a chapa de vértice NÃO COMPACTA, Dowswell (2006) propõe K = 1,00 a partir de 85 ensaios; a prática anterior do AISC LRFD Manual Vol. II (1995) usava K = 0,50 — o DOBRO de esbeltez efetiva de um para o outro. Thornton (1984) usa K = 0,65. "+
+       "O tamanho do desacordo depende da esbeltez e vai de desprezível a enorme: em chapa grossa e curta os três caem na faixa em que a norma dispensa a redução e dão o mesmo número; numa chapa de 8 mm com 400 mm de comprimento de flambagem, Dowswell devolve 135 kN e a prática de 1995 devolve 392 — quase o TRIPLO. "+
+       (nComp>1?("NESTA chapa a dispersão entre os métodos que cobrem a configuração é de "+vt(disp,1)+" %, de "+vt(Nmin,1)+" a "+vt(Nmax,1)+" kN. "):"")+
+       "Os três estão na tabela abaixo, calculados sobre a MESMA chapa, para você ver o tamanho do desacordo antes de escolher. E cada K vem casado com um comprimento: o 0,60 do vértice estendido é para l1, não para a média — trocar um sem o outro não faz sentido.",hi:true}
+  ]).concat([
+    {sec:"4 — OS TRÊS MÉTODOS SOBRE ESTA MESMA CHAPA  ·  configuração: "+CFG.t}
+  ]).concat(TABK.map(function(x){
+      return {k:(x.sel?"► ":"")+x.nome.replace(/ —.*/,"")+(x.sel?"   (adotado)":""),
+        v:(x.escoa
+            ? ("escoamento governa, sem verificação de flambagem   →   Nc,Rd = "+vt(x.N,1)+" kN")
+            : (x.K===null
+               ? "não cobre esta configuração"
+               : ("K = "+vt(x.K,2)+"   com   "+(x.Lt==="avg"?"lavg":"l1")+" = "+vt(x.Lmm,1)+" mm"+
+                  (x.N===null?"   —   falta o comprimento"
+                   :("   →   KL/r = "+vt(x.esbel,1)+(x.lam0!==null?("   ·   χ = "+vt(x.chi,3)):"   (≤ 25)")+
+                     "   →   Nc,Rd = "+vt(x.N,1)+" kN"))))),
+        hi:x.sel};
+  })).concat([
+    {k:"O que fazer com a divergência",v:
+       "Nenhum dos três é 'o certo'. Dowswell é o mais recente e o mais calibrado contra ensaio, e é o padrão desta calculadora. O do AISC de 1995 é o que está em memória de cálculo antiga e em muita planilha de escritório — se você está conferindo um projeto de terceiros, é provável que seja esse. Thornton é o meio-termo e o mais difundido. "+
+       "O critério prático: declare qual adotou na memória de cálculo. O problema não é escolher o K mais baixo; é escolher um e não registrar qual, porque aí ninguém consegue refazer a conta."}
+  ]).concat(
+    (lfg>0)?[{k:(lfgOK?"":"⚠ ")+"Esbeltez da borda livre",v:
+       "lfg/t = "+vt(lfgRaz,1)+" contra o limite de 0,75·√(E/fy) = "+vt(lfgLim,1)+". "+
+       (lfgOK?"Dentro do recomendado: a borda livre não precisa de enrijecedor por este critério."
+             :"⚠ ACIMA do recomendado. A borda livre pode flambar antes da seção de Whitmore, num modo que a verificação de compressão acima não enxerga. O caminho usual é enrijecer a borda com uma barra chata soldada, ou recortar o gusset para encurtar a borda. "+
+              "Isto é recomendação de detalhamento consolidada na literatura de chapas gusset, não exigência da NBR 8800 — registre como decisão, não como atendimento normativo."),
+       hi:!lfgOK}]:[]
+  ).concat(
+    U?[
+      {sec:"5 — MÉTODO DA FORÇA UNIFORME  ·  distribuição nas interfaces"},
+      {k:"A condição que zera os momentos",v:
+         "α − β·tgθ = eb·tgθ − ec.   Rearranjada, ela diz que tgθ = (α+ec)/(β+eb): o ponto de trabalho, o centroide da interface com a viga e o centroide da interface com o pilar têm de ficar alinhados com a diagonal. "+
+         "Quando isso vale, as resultantes das duas interfaces passam pelo ponto de trabalho, o equilíbrio de momentos fecha sozinho e as quatro componentes saem de uma proporção só — nenhuma interface recebe momento. É o que torna o método 'uniforme'.",hi:true},
+      {k:"α necessário",v:"α = eb·tgθ − ec + β·tgθ = "+vt(U.eb,2)+"·"+vt(U.tgT,4)+" − "+vt(U.ec,2)+" + "+
+         vt(U.bR,2)+"·"+vt(U.tgT,4)+" = "+vt(U.aIdeal,2)+" cm = "+vt(U.aIdeal*10,1)+" mm"+
+         (U.aNeg?"   ⚠ NEGATIVO: com esta viga, este pilar e este β, não existe posição de centroide na viga que anule os momentos. Reveja β ou o ângulo da diagonal.":""),
+         hi:U.aNeg},
+      {k:(Math.abs(U.desvio)>0.5?"⚠ ":"")+"Centroide informado contra o necessário",v:
+         "α̅ = "+vt(U.aR,2)+" cm contra α = "+vt(U.aIdeal,2)+" cm   ·   desvio de "+vt(U.desvio,2)+" cm. "+
+         (Math.abs(U.desvio)<=1e-9
+           ? "Coincidem: nenhuma interface recebe momento."
+           : ("Como não coincidem, a força vertical Vb atua fora do ponto que anularia o momento, e aparece Mb = Vb·|α̅ − α| = "+vt(U.Mb,1)+" kN·cm = "+vt(U.Mb/100,2)+
+              " kN·m na interface com a VIGA. Esse momento está incluído na verificação da seção crítica abaixo. "+
+              "Duas saídas: mover o centroide da ligação gusset-viga para α = "+vt(U.aIdeal*10,1)+" mm, ou projetar a ligação para o momento.")),
+         hi:(Math.abs(U.desvio)>0.5)},
+      {k:"AS QUATRO COMPONENTES",v:
+         "r = √((α+ec)² + (β+eb)²) = √("+vt(U.aIdeal+U.ec,2)+"² + "+vt(U.bR+U.eb,2)+"²) = "+vt(U.r,2)+" cm"+
+         "   ‖   INTERFACE COM A VIGA:  Hb = P·α/r = "+vt(U.Hb,2)+" kN (cisalhamento ao longo)  ·  Vb = P·eb/r = "+vt(U.Vb,2)+" kN (normal)"+
+         "   ‖   INTERFACE COM O PILAR:  Vc = P·β/r = "+vt(U.Vc,2)+" kN (cisalhamento ao longo)  ·  Hc = P·ec/r = "+vt(U.Hc,2)+" kN (normal)",hi:true},
+      {k:"Fechamento do equilíbrio",v:
+         "ΣV = Vb + Vc = "+vt(U.somaV,3)+" kN   contra   P·cosθ = "+vt(U.alvoV,3)+" kN   (resíduo "+vt(U.resV,6)+")"+
+         "   ·   ΣH = Hb + Hc = "+vt(U.somaH,3)+" kN   contra   P·senθ = "+vt(U.alvoH,3)+" kN   (resíduo "+vt(U.resH,6)+")."+
+         "   Os resíduos são zero por construção, não por sorte: a condição de momento nulo é exatamente tgθ = (α+ec)/(β+eb), e com ela cosθ = (β+eb)/r e senθ = (α+ec)/r. Se algum resíduo aparecer aqui, há erro na conta, não na entrada."},
+      {sec:"6 — SEÇÕES CRÍTICAS DA CHAPA NAS INTERFACES  ·  interação "+INTT},
+      {k:(U.okV?"":"⚠ ")+"Seção na interface com a VIGA",v:
+         "comprimento "+vt(U.Lb,1)+" mm → A = "+vt(U.Abv,2)+" cm²   ·   "+
+         (baseM==="PL"?("Z = "+vt(U.Zv,1)+" cm³"):("W = "+vt(U.Wv,1)+" cm³"))+
+         "   ‖   normal "+vt(U.Vb,1)+"/"+vt(U.NrdV,1)+" = "+vt(U.IV.rn,3)+
+         "   ·   cortante "+vt(U.Hb,1)+"/"+vt(U.VrdV,1)+" = "+vt(U.IV.rv,3)+
+         "   ·   momento "+vt(U.Mb,1)+"/"+vt(U.MrdV,1)+" = "+vt(U.IV.rm,3)+
+         "   ‖   "+U.IV.eq+" = "+vt(U.IV.v,3)+(U.okV?"   ✓":"   ⚠ EXCEDE 1,00"),hi:!U.okV},
+      {k:(U.okC2?"":"⚠ ")+"Seção na interface com o PILAR",v:
+         "comprimento "+vt(U.Lcol,1)+" mm → A = "+vt(U.Abc,2)+" cm²"+
+         "   ‖   normal "+vt(U.Hc,1)+"/"+vt(U.NrdC,1)+" = "+vt(U.IC.rn,3)+
+         "   ·   cortante "+vt(U.Vc,1)+"/"+vt(U.VrdC,1)+" = "+vt(U.IC.rv,3)+
+         "   ‖   "+U.IC.eq+" = "+vt(U.IC.v,3)+(U.okC2?"   ✓":"   ⚠ EXCEDE 1,00"),hi:!U.okC2},
+      {k:"As três formas de interação, e por que isso é escolha sua",v:
+         "A linear conservadora soma as três razões e é a mais severa: com 0,5 em cada uma ela já reprova. A plástica do AISC, M/MRd + (N/NRd)² + (V/VRd)⁴, reconhece que cortante e normal só cobram caro perto do limite, e com os mesmos 0,5 dá 0,78. Von Mises compara a tensão equivalente com fy/γa1 e fica no meio. "+
+         "Para pré-dimensionamento a linear é a escolha segura; para aproveitar chapa em projeto apertado, a plástica é a defensável — desde que registrada."}
+    ]:[{sec:"5 — MÉTODO DA FORÇA UNIFORME"},
+       {k:"Não calculado nesta rodada",v:"O Método da Força Uniforme está desligado, ou a força na diagonal é zero. Ligue-o e informe a altura da viga e do pilar e os centroides das duas interfaces para ver como a força da diagonal se reparte entre elas — é essa repartição que dimensiona as soldas e os parafusos das interfaces, e ela não é metade para cada lado."}]
+  ).concat([
+    {sec:"7 — O QUE ESTA CALCULADORA NÃO RESOLVE"},
+    {k:"⚠ CISALHAMENTO DE BLOCO",v:
+       "Não está aqui. Depende do arranjo completo de furos — passo, gabarito, distância à borda — e já tem calculadora própria, a de CHAPAS TRACIONADAS. Em gusset parafusado o bloco governa com frequência e costuma dar MENOS que a seção de Whitmore, então um gusset aprovado aqui pode reprovar lá. Rode as duas.",hi:true},
+    {k:"A ligação da diagonal à chapa",v:
+       "Os parafusos ou os cordões que transferem a força da diagonal para o gusset são outra verificação: parafuso pelo item 6.3, solda pelo 6.2. Aqui eles entram só como geometria — o comprimento das linhas de transferência, que é o que define o espalhamento a 30°. As duas têm calculadora própria."},
+    {k:"A barra da diagonal",v:
+       "Área líquida, coeficiente Ct da cantoneira ou do perfil, e a compressão da própria barra são verificações da BARRA, não do gusset. O Ct que entra aqui é o da chapa, que normalmente vale 1,0."},
+    {k:"Enrijecedores e forças concentradas na viga e no pilar",v:
+       "As componentes Hb, Vb, Hc e Vc que o Método da Força Uniforme devolve viram forças concentradas na alma da viga e na do pilar, e podem exigir enrijecedor pelo item 5.7 — escoamento local da alma, enrugamento, flambagem lateral. Essa verificação é dos elementos, não da chapa."},
+    {k:"A espessura mínima por esmagamento do apoio",v:
+       "Em chapa fina com interface curta, a compressão normal ao contato pode exigir espessura maior que a que a flambagem pede. A interação acima cobre a seção, não o contato local."}
+  ]);
+
+  OUT.geo={tipo:"gusset",
+    Psd:Psd,sentido:sentido,teta:teta,conex:conex,
+    b0:b0,Lc1:Lc1,Lc2:Lc2,esp1:esp1,esp2:esp2,lwTeo:lwTeo,lw:lw,trunc:trunc,
+    truncado:truncado,perdaTrunc:perdaTrunc,setb:setb,
+    t:t,tcm:tcm,aco:acoV,acoT:(acoV==="OUTRO"?"informado":ACO.t),fy:fy,fu:fu,
+    Ct:Ct,nFur:nFur,dd:dd,temFuros:temFuros,Ag:Ag,An:An,Ae:Ae,
+    NtEsb:NtEsb,NtRsl:NtRsl,NtRd:NtRd,govT:govT,
+    metK:metK,metNome:KT.nome,cfg:cfgV,cfgT:CFG.t,croq:CFG.croq,metCobre:metCobre,
+    K:K,Kmet:Kmet,Lmm:Lmm,Lquem:Lquem,l1:l1,l2:l2,l3:l3,lavg:lavg,Ldir:Ldir,
+    rg:rg,esbel:esbel,lam0:lam0,chi:chi,Q:Q,NcRd:NcRd,curto:curto,semFlamb:semFlamb,semL:semL,
+    TABK:TABK,disp:disp,nComp:nComp,Nmin:Nmin,Nmax:Nmax,lfg:lfg,lfgLim:lfgLim,lfgRaz:lfgRaz,lfgOK:lfgOK,
+    verT:verT,verC:verC,rT:rT,rC:rC,okT:okT,okC:okC,RdWhit:RdWhit,govWhit:govWhit,
+    ufm:ufm,U:U,okUFM:okUFM,inter:inter,interT:INTT,baseM:baseM,
+    okNorma:okNorma,okTudo:okTudo,MEM:MEM,nRep:nR,nVer:nV};
+  return OUT;
+}
+
+/* ---------------------------------------------------------------------------
+   CROQUI — uma descrição, dois renderizadores.
+   O desenho tem de responder às perguntas que a tabela não responde:
+   de onde sai o cone de 30°, onde fica a seção de Whitmore, e de onde até
+   onde se medem l1, l2 e l3. E, quando o Método da Força Uniforme está
+   ligado, para onde apontam as quatro componentes nas duas interfaces.
+   ------------------------------------------------------------------------- */
+function gussetCroqui(G){
+  var W=132, H=116, D=Desenho(W,H);
+  var CAZ=[25,55,90], CCOT=[30,90,170], CLAR=[200,120,40], CLARF=[250,226,190];
+  var CCH=[226,233,242], CCHL=[70,92,122], CVM=[200,60,40], CVD=[0,130,95],
+      CGR=[120,132,150], CPER=[120,80,170];
+  function nf(x,d){ if(x===null||x===undefined||!isFinite(x)) return "—";
+                    return x.toFixed(d===undefined?1:d).replace(".",","); }
+
+  /* FAIXAS VERTICAIS, declaradas juntas. */
+  var yTit1=8.0, yTit2=13.6,
+      yRot =20.0,
+      yEl0 =24.0, hEl=62.0,          /* elevação do gusset: 24 a 86        */
+      yLin =90.0, yr1=95.5, yr2=100.5, yr3=105.5, yr4=112.0;
+
+  D.txt(W/2,yTit1,"CHAPA GUSSET   ·   "+G.cfgT.replace(/ —.*/,"")+"   ·   chapa "+nf(G.t,1)+
+        " mm "+G.acoT.replace(/ \/.*/,""),{c:CAZ,fs:7.4,al:"center",b:true});
+  D.txt(W/2,yTit2,"lw = "+nf(G.lw,1)+" mm   ·   Rd = "+nf(G.RdWhit,1)+" kN   ·   governa "+G.govWhit+
+        (G.verC&&G.NcRd!==null?("   ·   K = "+nf(G.K,2)):""),
+        {c:(G.okTudo?[0,110,80]:CVM),fs:6.2,al:"center"});
+
+  /* ============ ESQUERDA: ELEVAÇÃO DA CHAPA ============ */
+  var xA=5, xB=82;
+  D.txt((xA+xB)/2,yRot,"ELEVAÇÃO — ⊕ ponto de trabalho · espalhamento a 30° · l1 l2 l3",
+        {c:CGR,fs:5.6,al:"center",b:true});
+
+  /* Geometria real, em mm, com origem no ponto de trabalho, x direita e y baixo.
+     Mesmo sem o Método da Força Uniforme ligado, a elevação precisa de uma
+     viga e de um pilar para o gusset ter onde se apoiar: nesse caso usa
+     valores de desenho, e o croqui diz isso.                               */
+  var U=G.U, semUFM=!U;
+  var ebR=U?U.eb*10:200, ecR=U?U.ec*10:150;
+  var LbR=U?U.Lb:Math.max(300,G.lw*0.9), LcR=U?U.Lcol:Math.max(250,G.lw*0.7);
+  var th=G.teta*Math.PI/180, ux=Math.sin(th), uy=Math.cos(th);   /* eixo da diagonal */
+  var px=Math.cos(th), py=-Math.sin(th);                          /* perpendicular   */
+
+  /* ponto de trabalho e cantos do gusset, em mm */
+  var gx=ecR, gy=ebR;                       /* canto do gusset */
+  var pV=[[gx,gy],[gx+LbR,gy],[gx,gy+LcR]]; /* viga, borda livre, pilar */
+
+  /* Ligação da diagonal: começa no recuo e vai até o fim da linha mais longa.
+     O recuo desenhado nunca é menor que o ponto em que o eixo da diagonal sai
+     do envelope da viga e do pilar — com recuo curto o cone nascia FORA da
+     chapa, em cima da mesa da viga, e o desenho ficava impossível.        */
+  var sMin=Math.max((Math.abs(ux)>1e-6)?(ecR/Math.abs(ux)):0,
+                    (Math.abs(uy)>1e-6)?(ebR/Math.abs(uy)):0)*1.05;
+  var s0=Math.max((G.setb>0)?G.setb:Math.max(ebR,ecR)*1.1, sMin);
+  var Lmax=Math.max(G.Lc1,G.Lc2);
+  var s1=s0+Lmax;
+  /* meia-largura inicial e final de cada lado */
+  var h0=G.b0/2;
+  var hA=h0+G.esp1, hB2=h0+G.esp2;
+  if(G.truncado){ var fa=G.trunc/G.lwTeo; hA=h0*fa+G.esp1*fa; hB2=h0*fa+G.esp2*fa; }
+
+  function PT(s,q){ return [s*ux+q*px, s*uy+q*py]; }   /* eixo s, transversal q */
+
+  /* extensão total do desenho, para a escala */
+  var cand=[[0,0]].concat(pV).concat([PT(s1,hA),PT(s1,-hB2),PT(s0,h0),PT(s0,-h0),
+            PT(s1+G.l1,hA),PT(s1+G.l2,(hA-hB2)/2),PT(s1+G.l3,-hB2),
+            PT(s1+Math.max(G.l1,G.l2,G.l3),0)]);
+  var A0=PT(s0,h0), B0=PT(s0,-h0), A1=PT(s1,hA), B1=PT(s1,-hB2);
+  var mnx=1e9,mxx=-1e9,mny=1e9,mxy=-1e9,i;
+  for(i=0;i<cand.length;i++){ if(!isFinite(cand[i][0])||!isFinite(cand[i][1])) continue;
+    mnx=Math.min(mnx,cand[i][0]); mxx=Math.max(mxx,cand[i][0]);
+    mny=Math.min(mny,cand[i][1]); mxy=Math.max(mxy,cand[i][1]); }
+  if(!isFinite(mnx)||mxx<=mnx){ mnx=0;mxx=1;mny=0;mxy=1; }
+  var mrg=11;
+  var ex=(xB-xA-2*mrg)/Math.max(mxx-mnx,1e-6), ey=(hEl-2*mrg)/Math.max(mxy-mny,1e-6);
+  var e=Math.min(ex,ey); if(!isFinite(e)||e<=0) e=0.05;
+  var ox=xA+mrg-mnx*e, oy=yEl0+mrg-mny*e;
+  function X(v){ return ox+v*e; }
+  function Y(v){ return oy+v*e; }
+  function Pt(p){ return [X(p[0]),Y(p[1])]; }
+  /* A viga e o pilar continuam para fora do conteúdo de propósito — é o que
+     faz o canto parecer um canto. Mas "para fora do conteúdo" não pode virar
+     "para fora da folha": o fuzz do PDF pegou retângulos em x = −21 mm numa
+     página de 210. Tudo que é desenhado passa por estes dois grampos.     */
+  var xLo=xA, xHi=xB, yLo=yEl0, yHi=yEl0+hEl;
+  function CX(v){ return Math.max(xLo,Math.min(xHi,X(v))); }
+  function CY(v){ return Math.max(yLo,Math.min(yHi,Y(v))); }
+  function CXa(v){ return Math.max(xLo,Math.min(xHi,v)); }
+  function CYa(v){ return Math.max(yLo,Math.min(yHi,v)); }
+
+  /* ---- viga e pilar, em traço fino ---- */
+  var bx0=CX(mnx-60), bx1=CX(mxx+60), by0=CY(-ebR), by1=CY(ebR);
+  D.ret(bx0,by0,bx1-bx0,by1-by0,{f:[240,244,250],c:[185,198,215],e:0.3});
+  var cx0=CX(-ecR), cx1=CX(ecR), cy0=CY(mny-60), cy1=CY(mxy+60);
+  D.ret(cx0,cy0,cx1-cx0,cy1-cy0,{f:[240,244,250],c:[185,198,215],e:0.3});
+  D.linha(bx0,CY(0),bx1,CY(0),{c:[170,185,205],e:0.25,tr:1.2});
+  D.linha(CX(0),cy0,CX(0),cy1,{c:[170,185,205],e:0.25,tr:1.2});
+
+  /* ---- a chapa ---- */
+  function CPt(p){ return [CX(p[0]),CY(p[1])]; }
+  /* O contorno da chapa é a envoltória convexa do canto, das duas pontas de
+     interface e dos cantos do cone. Desenhado só como triângulo canto-viga-
+     pilar, o cone escapava pela borda livre e sugeria uma chapa pequena
+     demais quando o problema era só o desenho.                            */
+  function hull(P){
+    var ps=P.slice().sort(function(a,b){ return (a[0]-b[0])||(a[1]-b[1]); });
+    function cross(o,a,b){ return (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]); }
+    var lo=[],hi2=[],k;
+    for(k=0;k<ps.length;k++){ while(lo.length>=2&&cross(lo[lo.length-2],lo[lo.length-1],ps[k])<=0) lo.pop(); lo.push(ps[k]); }
+    for(k=ps.length-1;k>=0;k--){ while(hi2.length>=2&&cross(hi2[hi2.length-2],hi2[hi2.length-1],ps[k])<=0) hi2.pop(); hi2.push(ps[k]); }
+    lo.pop(); hi2.pop();
+    return lo.concat(hi2);
+  }
+  var CH=hull([pV[0],pV[1],pV[2],A0,B0,A1,B1]);
+  D.poly(CH.map(CPt),{f:CCH,c:CCHL,e:0.5,fech:true});
+
+  /* ---- cone de 30° e seção de Whitmore ---- */
+  D.poly([CPt(A0),CPt(A1),CPt(B1),CPt(B0)],{f:CLARF,c:CLAR,e:0.45,fech:true});
+  D.linha(CX(A0[0]),CY(A0[1]),CX(A1[0]),CY(A1[1]),{c:CLAR,e:0.5});
+  D.linha(CX(B0[0]),CY(B0[1]),CX(B1[0]),CY(B1[1]),{c:CLAR,e:0.5});
+  /* a seção de Whitmore propriamente dita, em vermelho: é ela que resiste */
+  D.linha(CX(A1[0]),CY(A1[1]),CX(B1[0]),CY(B1[1]),{c:CVM,e:0.9});
+  /* início da ligação */
+  D.linha(CX(A0[0]),CY(A0[1]),CX(B0[0]),CY(B0[1]),{c:CVD,e:0.7});
+
+  /* ---- eixo e barra da diagonal ---- */
+  var Dfim=PT(s1+Math.max(G.l1,G.l2,G.l3)*0.35+20,0);
+  D.linha(CX(0),CY(0),CX(Dfim[0]),CY(Dfim[1]),{c:[90,105,125],e:0.3,tr:1.0});
+  var Bq=PT(s0-Math.min(s0*0.55,40),h0), Bq2=PT(s0-Math.min(s0*0.55,40),-h0);
+  D.poly([CPt(Bq),CPt(A0),CPt(B0),CPt(Bq2)],{f:[215,223,235],c:[90,110,140],e:0.4,fech:true});
+
+  /* ---- l1, l2, l3: paralelos ao eixo, a partir da seção de Whitmore ---- */
+  var LL=[{v:G.l1,q:hA,  n:"l1"},{v:G.l2,q:(hA-hB2)/2,n:"l2"},{v:G.l3,q:-hB2, n:"l3"}];
+  var ROT=[];
+  for(i=0;i<LL.length;i++){
+    if(!(LL[i].v>0)) continue;
+    var Pa=PT(s1,LL[i].q), Pb=PT(s1+LL[i].v,LL[i].q);
+    D.seta(CX(Pa[0]),CY(Pa[1]),CX(Pb[0]),CY(Pb[1]),{c:CPER,e:0.4});
+    ROT.push({x:CX(Pb[0])+1.4,y:CY(Pb[1]),s:LL[i].n+" "+nf(LL[i].v,0),c:CPER,b:false});
+  }
+  /* o rótulo da largura entra na MESMA passada de afastamento: ele nasce na
+     ponta da seção, que é de onde a seta de l1 também parte */
+  var Pw=PT(s1,hA+Math.max(hA+hB2,1)*0.10);
+  ROT.push({x:CX(Pw[0])+1.2,y:CY(Pw[1])-1.2,s:"lw "+nf(G.lw,0),c:CVM,b:true,fs:5.2});
+  /* Separação garantida em y: com a seção de Whitmore estreita os três
+     partem quase do mesmo ponto e os rótulos se empilhavam. Uma passada de
+     afastamento resolve, e mantém cada texto na ponta da sua seta.        */
+  ROT.sort(function(a,b){ return a.y-b.y; });
+  var GAPR=4.4;
+  for(i=1;i<ROT.length;i++) if(ROT[i].y-ROT[i-1].y<GAPR) ROT[i].y=ROT[i-1].y+GAPR;
+  var desl=0, pisoR=yEl0+hEl-(semUFM?6.0:1.5);
+  if(ROT.length){ var ult=ROT[ROT.length-1].y;
+    if(ult>pisoR) desl=pisoR-ult; }
+  for(i=0;i<ROT.length;i++)
+    D.txt(CXa(ROT[i].x),CYa(ROT[i].y+desl),ROT[i].s,
+          {c:ROT[i].c,fs:ROT[i].fs||4.8,b:!!ROT[i].b});
+
+  /* ---- marcas do ângulo e da largura ---- */
+  /* O "30°" vai para o MEIO da aresta do cone e o "PT" para dentro da faixa
+     do pilar, acima e à esquerda da origem. Grudados na origem, como estavam,
+     os dois se encontravam toda vez que o recuo era curto.                */
+  D.circ(CX(0),CY(0),1.5,{c:[110,125,145],e:0.45});
+  D.linha(CX(0)-2.6,CY(0),CX(0)+2.6,CY(0),{c:[110,125,145],e:0.3});
+  D.linha(CX(0),CY(0)-2.6,CX(0),CY(0)+2.6,{c:[110,125,145],e:0.3});
+  if(semUFM) D.txt(xA+1,yEl0+hEl-1.0,"viga e pilar em proporção de desenho",{c:CGR,fs:4.4});
+
+  /* ============ DIREITA: NÚMEROS E FORÇA UNIFORME ============ */
+  var xC=86, xD=127;
+  D.txt((xC+xD)/2,yRot,U?"FORÇA UNIFORME":"SEÇÃO DE WHITMORE",{c:CGR,fs:5.6,al:"center",b:true});
+  /* As linhas são COLETADAS antes de desenhadas: o número delas varia com o
+     que está ligado, e com passo fixo a última caía dentro do rodapé. Com a
+     lista pronta, o passo sai de quanto espaço existe.                    */
+  var ROWS=[];
+  function lin(rot,val,cor,neg){ ROWS.push({r:rot,v:val,c:cor||CGR,b:!!neg}); }
+  function vazio(){ ROWS.push(null); }
+  lin("b0",nf(G.b0,0)+" mm");
+  lin("espalhamento",nf(G.esp1,0)+" + "+nf(G.esp2,0));
+  lin("lw",nf(G.lw,0)+" mm",G.truncado?CVM:CLAR,true);
+  if(G.truncado) lin("truncada de",nf(G.lwTeo,0)+" mm",CVM);
+  lin("Ag",nf(G.Ag,1)+" cm²");
+  vazio();
+  lin("tração ESB",nf(G.NtEsb,0)+" kN");
+  lin("tração RSL",nf(G.NtRsl,0)+" kN");
+  if(G.NcRd!==null) lin("compressão",nf(G.NcRd,0)+" kN",
+                        (G.verC&&G.NcRd<G.NtRd)?CVM:CGR,(G.verC&&G.NcRd<G.NtRd));
+  else              lin("compressão","não calculada",CVM,true);
+  if(G.esbel!==null) lin("KL/r",nf(G.esbel,1)+(G.curto?"  ≤25":""));
+  vazio();
+  if(U){
+    lin("α necessário",nf(U.aIdeal*10,0)+" mm",U.aNeg?CVM:CGR,U.aNeg);
+    lin("α̅ informado",nf(U.aR*10,0)+" mm",(Math.abs(U.desvio)>0.5)?CVM:CGR);
+    vazio();
+    lin("viga  Hb",nf(U.Hb,0)+" kN",CVD);
+    lin("viga  Vb",nf(U.Vb,0)+" kN",CVD);
+    lin("pilar Hc",nf(U.Hc,0)+" kN",CPER);
+    lin("pilar Vc",nf(U.Vc,0)+" kN",CPER);
+    if(U.Mb>1e-9) lin("Mb na viga",nf(U.Mb/100,2)+" kN·m",CVM,true);
+
+    /* setas das componentes sobre a elevação */
+    var cBv=PT(0,0);
+    var xBeam=CX(ecR+U.aR*10), yBeam=CYa(CY(ebR)-1.0);
+    var xCol =CXa(CX(ecR)+1.0),  yCol =CY(ebR+U.bR*10);
+    var esc=7.0/Math.max(U.Hb,U.Vb,U.Hc,U.Vc,1e-6);
+    D.seta(xBeam,yBeam,CXa(xBeam+Math.min(U.Hb*esc,10)),yBeam,{c:CVD,e:0.45});
+    D.seta(xBeam,yBeam,xBeam,CYa(yBeam-Math.min(U.Vb*esc,10)),{c:CVD,e:0.45});
+    D.seta(xCol,yCol,CXa(xCol+Math.min(U.Hc*esc,10)),yCol,{c:CPER,e:0.45});
+    D.seta(xCol,yCol,xCol,CYa(yCol+Math.min(U.Vc*esc,10)),{c:CPER,e:0.45});
+  } else {
+    lin("l1 · l2 · l3",nf(G.l1,0)+" · "+nf(G.l2,0)+" · "+nf(G.l3,0));
+    lin("lavg",nf(G.lavg,0)+" mm");
+  }
+
+  /* ---- desenha a coluna coletada ---- */
+  var disp0=yEl0+2.0, dispH=(yLin-3.0)-disp0;
+  var nSlot=ROWS.length;
+  var dy=(nSlot>0)?Math.min(4.6,dispH/nSlot):4.6;
+  var fsR=(dy<3.6)?4.4:5.0;
+  for(var k2=0;k2<ROWS.length;k2++){
+    var R=ROWS[k2]; if(!R) continue;
+    var yR2=disp0+k2*dy;
+    D.txt(xC,yR2,R.r,{c:R.c,fs:fsR,b:R.b});
+    D.txt(xD,yR2,R.v,{c:R.c,fs:fsR,al:"right",b:R.b});
+  }
+
+  /* ============ RODAPÉ ============ */
+  D.linha(5,yLin,W-5,yLin,{c:[200,212,228],e:0.3});
+  function cel(xL,xR2,y,rot,val,quente){
+    var c=quente?CVM:CGR;
+    D.txt(xL,y,rot,{c:c,fs:5.3,b:quente});
+    D.txt(xR2,y,val,{c:c,fs:5.3,al:"right",b:quente});
+  }
+  cel(7,62,yr1,"método do K adotado",G.metNome.replace(/ \(.*/,"").replace(/ —.*/,""),false);
+  cel(70,125,yr1,"configuração",G.cfgT.replace(/ —.*/,""),false);
+  if(G.verT) cel(7,62,yr2,"Psd / Nt,Rd",nf(G.rT,3)+(G.okT?"  ✓":"  ⚠"),!G.okT);
+  if(G.verC) cel(70,125,yr2,"Psd / Nc,Rd",(G.NcRd===null)?"—":(nf(G.rC,3)+(G.okC?"  ✓":"  ⚠")),!G.okC);
+  if(U){
+    cel(7,62,yr3,"seção na viga ("+G.interT.replace(/ .*/,"")+")",nf(U.IV.v,3)+(U.okV?"  ✓":"  ⚠"),!U.okV);
+    cel(70,125,yr3,"seção no pilar",nf(U.IC.v,3)+(U.okC2?"  ✓":"  ⚠"),!U.okC2);
+  }
+  var vered = (G.Psd>0)
+      ? ("   ·   Psd = "+nf(G.Psd,1)+" kN"+(!G.okNorma?"   REPROVADO"
+          :(G.okTudo?"   APROVADO":"   APROVADO COM RESSALVA")))
+      : (G.okTudo?"":"   ·   COM RESSALVA");
+  D.txt(W/2,yr4,"Rd da seção de Whitmore = "+nf(G.RdWhit,1)+" kN"+vered,
+        {c:(G.Psd>0&&!G.okNorma)?CVM:(G.okTudo?CAZ:[175,100,30]),fs:7.2,al:"center",b:true});
+  return D;
+}
 const CALCS={
   fundacao:{
     titulo:"Fundação pelo apoio mais carregado — sapata, bloco sobre estacas e tubulão",
@@ -18799,6 +19581,78 @@ const CALCS={
     croqui:soldaCroqui,
     calcular:soldaCalc
   },
+  gusset:{
+    titulo:"Chapa gusset — Whitmore, flambagem e Método da Força Uniforme",
+    referencia:"Verificação de chapa de nó (gusset) de ligação de contraventamento conforme ABNT NBR 8800:2024 itens 5.2 e 5.3, com a seção de Whitmore e os fatores de comprimento efetivo da literatura específica de chapas gusset, e o Método da Força Uniforme do AISC para a distribuição nas interfaces. Largura efetiva pela seção de Whitmore, com espalhamento da tensão a 30° a partir do início de cada linha de transferência e abertura independente de cada lado, de modo a cobrir ligações com cordões ou fileiras desbalanceadas, e truncagem opcional quando o cone excede a borda da chapa. Tração pelo escoamento da seção bruta sobre γa1 conforme item 5.2.2 e pela ruptura da seção líquida efetiva sobre γa2 conforme item 5.2.3, com diâmetro fictício de furo igual ao nominal mais 3,5 mm. Compressão pelo item 5.3, com raio de giração da seção retangular igual à espessura dividida pela raiz de doze, força de flambagem elástica de Euler, índice de esbeltez reduzido e fator de redução de 0,658 elevado ao quadrado do índice até 1,5 e de 0,877 dividido pelo quadrado acima disso, dispensada a redução quando a esbeltez efetiva não supera 25. Fator de comprimento efetivo por três conjuntos que divergem entre si e são apresentados lado a lado sobre a mesma chapa: Dowswell, AISC Engineering Journal, segundo trimestre de 2006, Tabela 7, com 1,00 e comprimento médio para vértice não compacto, 0,60 com l1 para vértice estendido, 0,70 com l1 para chapa de uma diagonal, 0,75 com l1 para chevron, e escoamento como estado-limite aplicável para vértice compacto; AISC LRFD Manual Volume II de 1995, reproduzido na Tabela 1 do mesmo artigo, com 0,50 e comprimento médio para chapa de vértice e 1,20 com l1 para uma diagonal; e Thornton, de 1984, com 0,65 e comprimento médio. Esbeltez da borda livre comparada com 0,75 vezes a raiz de E sobre fy, como recomendação de detalhamento. Método da Força Uniforme com a condição de momento nulo nas interfaces conforme AISC Design Guide 29, alfa menos beta vezes a tangente de teta igual a eb vezes a tangente de teta menos ec, da qual decorrem as quatro componentes nas interfaces com a viga e com o pilar e o momento residual quando o centroide real difere do necessário. Seções críticas da chapa nas duas interfaces sob força normal, cortante e momento simultâneos, com módulo elástico ou plástico à escolha e interação linear conservadora, de von Mises ou plástica do AISC. Coeficientes γa1 = 1,10 e γa2 = 1,35. Validada contra o exercício de chapa gusset do material de referência.",
+    campos:[
+      {tipo:"head",label:"Diagonal de contraventamento"},
+      {id:"guPsd",label:"FORÇA axial na diagonal  Psd  (0 = só calcular a resistência)",unidade:"kN",tipo:"number",valor:500,step:"10"},
+      {id:"guSentido",label:"SENTIDO da força a verificar",tipo:"select",valor:"AMBOS",opcoes:[
+        {v:"AMBOS",t:"Ambos — tração e compressão  (contraventamento com reversão)"},
+        {v:"TRA",t:"Só TRAÇÃO"},
+        {v:"COMP",t:"Só COMPRESSÃO"}]},
+      {id:"guTeta",label:"ÂNGULO θ da diagonal com a VERTICAL",unidade:"°",tipo:"number",valor:35,step:"1"},
+      {tipo:"head",label:"Ligação da diagonal à chapa — é ela que define o espalhamento"},
+      {id:"guConex",label:"TIPO de ligação",tipo:"select",valor:"SOLD",opcoes:[
+        {v:"SOLD",t:"Soldada — as linhas são os cordões"},
+        {v:"PARAF",t:"Parafusada — as linhas são as fileiras de parafusos"}]},
+      {id:"guB0",label:"b0 — largura INICIAL da ligação  (gabarito transversal, ou distância entre os cordões)",unidade:"mm",tipo:"number",valor:101.6,step:"1"},
+      {id:"guLc1",label:"COMPRIMENTO da linha de transferência 1",unidade:"mm",tipo:"number",valor:270,step:"10"},
+      {id:"guLc2",label:"COMPRIMENTO da linha de transferência 2  (igual à 1 se forem balanceadas)",unidade:"mm",tipo:"number",valor:110,step:"10"},
+      {id:"guTrunc",label:"LARGURA DISPONÍVEL na chapa para truncar o cone  (0 = não truncar)",unidade:"mm",tipo:"number",valor:0,step:"10"},
+      {id:"guSetback",label:"RECUO do início da ligação ao ponto de trabalho  (só para o croqui)",unidade:"mm",tipo:"number",valor:150,step:"10"},
+      {tipo:"head",label:"A chapa"},
+      {id:"guT",label:"ESPESSURA da chapa",unidade:"mm",tipo:"number",valor:12.5,step:"0.1"},
+      {id:"guAco",label:"AÇO da chapa",tipo:"select",valor:"A36",opcoes:[
+        {v:"A36",t:"ASTM A36 / MR250  (fy 25,0 · fu 40,0 kN/cm²)"},
+        {v:"A572",t:"ASTM A572 Gr.50 / AR350  (fy 34,5 · fu 45,0 kN/cm²)"},
+        {v:"A588",t:"ASTM A588 / AR350 COR  (fy 34,5 · fu 48,5 kN/cm²)"},
+        {v:"OUTRO",t:"Outro — informar fy e fu abaixo"}]},
+      {id:"guFy",label:"fy  (só quando o aço for OUTRO)",unidade:"kN/cm²",tipo:"number",valor:0,step:"0.5"},
+      {id:"guFu",label:"fu  (só quando o aço for OUTRO)",unidade:"kN/cm²",tipo:"number",valor:0,step:"0.5"},
+      {id:"guCt",label:"Ct — coeficiente de redução da área líquida da CHAPA",unidade:"—",tipo:"number",valor:1,step:"0.05"},
+      {id:"guNfuros",label:"NÚMERO de furos cortados pela seção de Whitmore  (0 em ligação soldada)",unidade:"un",tipo:"number",valor:0,step:"1"},
+      {id:"guDb",label:"DIÂMETRO nominal do parafuso  (furo fictício = db + 3,5 mm)",unidade:"mm",tipo:"number",valor:19.05,step:"0.05"},
+      {tipo:"head",label:"Flambagem — é aqui que as fontes divergem"},
+      {id:"guMetK",label:"MÉTODO do fator de comprimento efetivo K",tipo:"select",valor:"DOWS",opcoes:[
+        {v:"DOWS",t:"Dowswell (2006) — AISC EJ 2Q/2006, Tabela 7  (o mais recente)"},
+        {v:"AISC95",t:"AISC LRFD Manual Vol. II (1995) — prática anterior"},
+        {v:"THOR",t:"Thornton (1984) — K = 0,65 com lavg"}]},
+      {id:"guCfg",label:"CONFIGURAÇÃO da chapa",tipo:"select",valor:"VNC",opcoes:[
+        {v:"VC",t:"Vértice COMPACTO — chapa de canto, espessa  (Dowswell: escoamento governa)"},
+        {v:"VNC",t:"Vértice NÃO COMPACTO — chapa de canto, esbelta"},
+        {v:"VE",t:"Vértice ESTENDIDO — canto com prolongamento"},
+        {v:"UD",t:"UMA DIAGONAL — chapa ligada a um só elemento"},
+        {v:"CH",t:"CHEVRON — duas diagonais na mesma chapa"}]},
+      {id:"guK",label:"K informado à mão  (0 = usar o do método escolhido)",unidade:"—",tipo:"number",valor:0,step:"0.05"},
+      {id:"guL1",label:"l1 — comprimento livre a partir de UMA EXTREMIDADE da seção de Whitmore",unidade:"mm",tipo:"number",valor:250,step:"10"},
+      {id:"guL2",label:"l2 — a partir do CENTRO da seção de Whitmore",unidade:"mm",tipo:"number",valor:220,step:"10"},
+      {id:"guL3",label:"l3 — a partir da OUTRA EXTREMIDADE",unidade:"mm",tipo:"number",valor:190,step:"10"},
+      {id:"guLdir",label:"L informado à mão  (0 = usar o comprimento do método)",unidade:"mm",tipo:"number",valor:0,step:"10"},
+      {id:"guQ",label:"Q — fator de flambagem local da chapa  (1,0 no caso usual)",unidade:"—",tipo:"number",valor:1,step:"0.05"},
+      {id:"guLfg",label:"COMPRIMENTO da borda livre  (0 = não verificar)",unidade:"mm",tipo:"number",valor:0,step:"10"},
+      {tipo:"head",label:"Método da Força Uniforme — distribuição nas interfaces"},
+      {id:"guUFM",label:"Calcular o Método da Força Uniforme?",tipo:"select",valor:"SIM",opcoes:[
+        {v:"SIM",t:"Sim — repartir a força da diagonal entre viga e pilar"},
+        {v:"NAO",t:"Não — verificar só a seção de Whitmore"}]},
+      {id:"guDviga",label:"ALTURA da viga  (eb = d/2)",unidade:"mm",tipo:"number",valor:450,step:"10"},
+      {id:"guDpilar",label:"ALTURA do pilar  (ec = d/2)",unidade:"mm",tipo:"number",valor:350,step:"10"},
+      {id:"guAlfa",label:"α̅ — centroide da interface GUSSET-VIGA, medido da FACE do pilar",unidade:"mm",tipo:"number",valor:193,step:"10"},
+      {id:"guBeta",label:"β̅ — centroide da interface GUSSET-PILAR, medido da FACE da viga",unidade:"mm",tipo:"number",valor:300,step:"10"},
+      {id:"guLb",label:"COMPRIMENTO da interface gusset-VIGA",unidade:"mm",tipo:"number",valor:500,step:"10"},
+      {id:"guLcol",label:"COMPRIMENTO da interface gusset-PILAR",unidade:"mm",tipo:"number",valor:400,step:"10"},
+      {tipo:"head",label:"Critérios de verificação das seções críticas"},
+      {id:"guMom",label:"BASE do momento resistente da chapa",tipo:"select",valor:"EL",opcoes:[
+        {v:"EL",t:"Elástico — módulo W = t·L²/6  (conservador)"},
+        {v:"PL",t:"Plástico — módulo Z = t·L²/4"}]},
+      {id:"guInter",label:"FORMA da interação normal + cortante + momento",tipo:"select",valor:"LIN",opcoes:[
+        {v:"LIN",t:"Linear conservadora — N/NRd + V/VRd + M/MRd ≤ 1"},
+        {v:"VM",t:"von Mises — √(σ² + 3τ²) ≤ fy/γa1"},
+        {v:"PLAST",t:"Plástica do AISC — M/MRd + (N/NRd)² + (V/VRd)⁴ ≤ 1"}]}
+    ],
+    croqui:gussetCroqui,
+    calcular:gussetCalc
+  },
 };
 
 /* Restaura todos os campos de uma calculadora aos valores padrão do registro CALCS */
@@ -22567,6 +23421,99 @@ function gerarRelatorio(){
       nt(XL,258,"Volume de câmaras pelo CICLO, não pela vazão instantanea. Tempo de filtração por Ruth, com a resistência específica da torta,",120,130,150,5.6);
       nt(XL,261.5,"que e grandeza de ENSAIO DE FOLHA. Sem esse ensaio, o ciclo, a área e o número de placas são estimativa.",120,130,150,5.6);
       nt(XL,265,"NR-12 (protecoes e intertravamento de abertura)  ·  NBR 6118 (fundacao)  ·  NBR 8800 (portico)  ·  NBR 10004 (classe da torta).",120,130,150,5.6);
+
+    } else if(G.tipo==="gusset"){
+      if(G.MEM&&G.MEM.length){
+        doc.setFillColor(14,27,46); doc.rect(0,0,210,20,"F");
+        doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(11);
+        doc.text(san("MEMORIAL DE CÁLCULO CONSOLIDADO"),14,11);
+        doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(200,215,235);
+        doc.text(san((G.nRep===0?"Nenhuma verificação reprovada":G.nRep+" verificacao(oes) REPROVADA(S)")+
+          "   -   lw "+G.lw.toFixed(1)+" mm  ·  Rd "+G.RdWhit.toFixed(1)+" kN  ·  governa "+G.govWhit),14,16);
+        doc.autoTable({startY:24,theme:"grid",margin:{left:14,right:14},
+          head:[[san("N"),san("Verificacao"),san("Equação / base"),san("Resultado"),san("Criterio"),san("Status")]],
+          body:G.MEM.map(function(m){ return m.map(san); }),
+          styles:{fontSize:6.2,cellPadding:1.1,overflow:"linebreak",lineColor:[205,215,228],lineWidth:0.15},
+          headStyles:{fillColor:[14,27,46],textColor:[255,255,255],fontSize:6.4},
+          columnStyles:{0:{cellWidth:7,halign:"center"},1:{cellWidth:33},2:{cellWidth:40},3:{cellWidth:34},4:{cellWidth:38},5:{cellWidth:30,halign:"center",fontStyle:"bold"}},
+          didParseCell:function(d){
+            if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="REPROVADO"){ d.cell.styles.fillColor=[253,232,232]; d.cell.styles.textColor=[150,30,30]; }
+            else if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="VERIFICAR"){ d.cell.styles.fillColor=[255,248,225]; }
+            else if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="GOVERNA"){ d.cell.styles.fillColor=[232,242,252]; d.cell.styles.textColor=[20,60,100]; } }});
+        doc.addPage();
+        doc.setFillColor(14,27,46); doc.rect(0,0,W,20,"F");
+        try{ if(REPORT_LOGO&&REPORT_LOGO.complete) doc.addImage(REPORT_LOGO,"PNG",10,3,42,14); }catch(e){}
+        doc.setTextColor(244,247,250); doc.setFont("helvetica","bold"); doc.setFontSize(12);
+        doc.text(san("Croqui esquemático — "+CUR_EQ.modelo+(tagVal?"  (TAG: "+tagVal+")":"")),60,12);
+        doc.setFont("helvetica","normal");
+      }
+      var XL=15, XR=195;
+      function nt(x,y,t,r,g2,b2,fs){ var f=fs||6.0; doc.setTextColor(r,g2,b2); doc.setFontSize(f);
+        var w2=doc.getTextWidth(san(t)); doc.text(san(t),Math.max(XL,Math.min(XR-w2,x)),y); }
+      function ntc(x,y,t,r,g2,b2,fs){ var f=fs||6.0; doc.setTextColor(r,g2,b2); doc.setFontSize(f);
+        var w2=doc.getTextWidth(san(t)); doc.text(san(t),Math.max(XL+w2/2,Math.min(XR-w2/2,x)),y,{align:"center"}); }
+
+      ntc(105,28,"CHAPA GUSSET  ·  "+G.cfgT.replace(/ —.*/,"")+"  ·  chapa "+
+          G.t.toFixed(1).replace(".",",")+" mm "+G.acoT.replace(/ \/.*/,"")+
+          "  ·  lw "+G.lw.toFixed(1).replace(".",",")+" mm",20,60,100,9.0);
+      ntc(105,33.5,"Rd = "+G.RdWhit.toFixed(1).replace(".",",")+" kN   ·   governa "+G.govWhit+
+          (G.Psd>0?("   ·   Psd = "+G.Psd.toFixed(1).replace(".",",")+" kN"+(G.okTudo?"   APROVADO":"   REPROVADO")):""),
+          (G.Psd>0&&!G.okTudo)?170:20,(G.Psd>0&&!G.okTudo)?40:110,(G.Psd>0&&!G.okTudo)?40:80,8.0);
+      doc.setDrawColor(200,212,228); doc.setLineWidth(0.3); doc.line(XL,37,XR,37);
+
+      var DP=gussetCroqui(G);
+      pdfDe(DP,doc,XL,41,(XR-XL)/DP.w);
+
+      var yT=41+DP.h*((XR-XL)/DP.w)+5;
+      doc.autoTable({startY:yT,theme:"grid",margin:{left:XL,right:15},
+        head:[[san("Metodo do K"),san("K"),san("Comprimento"),san("KL/r"),san("chi"),san("Nc,Rd (kN)")]],
+        body:G.TABK.map(function(x){ return [
+          x.nome.replace(/ —.*/,""),
+          (x.escoa?"escoamento":(x.K===null?"-":x.K.toFixed(2))),
+          (x.Lt===null?"-":((x.Lt==="avg"?"lavg ":"l1 ")+x.Lmm.toFixed(0)+" mm")),
+          (x.esbel===null||x.esbel===undefined?"-":x.esbel.toFixed(1)),
+          (x.chi===null||x.chi===undefined?"-":x.chi.toFixed(3)),
+          (x.N===null||x.N===undefined?"nao cobre":x.N.toFixed(1))+(x.sel?"  ADOTADO":"")
+        ].map(san); }),
+        styles:{fontSize:6.5,cellPadding:1.2,lineColor:[205,215,228],lineWidth:0.15},
+        headStyles:{fillColor:[20,60,100],textColor:[255,255,255],fontSize:6.6},
+        columnStyles:{0:{cellWidth:56},1:{cellWidth:18,halign:"right"},2:{cellWidth:32,halign:"right"},
+                      3:{cellWidth:18,halign:"right"},4:{cellWidth:18,halign:"right"},5:{cellWidth:38,halign:"right",fontStyle:"bold"}},
+        didParseCell:function(d){ if(d.section==="body"&&/ADOTADO/.test(String(d.row.raw[5]))) d.cell.styles.fillColor=[232,242,252]; }});
+
+      var yR=Math.min(250,((doc.lastAutoTable&&doc.lastAutoTable.finalY)?doc.lastAutoTable.finalY:yT+20)+5);
+      doc.setDrawColor(200,212,228); doc.setLineWidth(0.3); doc.line(XL,yR,XR,yR);
+      var li=yR+4;
+      nt(XL,li,"Secao de Whitmore: lw = b0 + L1.tg30 + L2.tg30 = "+G.b0.toFixed(1).replace(".",",")+" + "+
+         G.esp1.toFixed(1).replace(".",",")+" + "+G.esp2.toFixed(1).replace(".",",")+" = "+
+         G.lwTeo.toFixed(1).replace(".",",")+" mm"+
+         (G.truncado?("  -  TRUNCADA para "+G.trunc.toFixed(1).replace(".",",")+" mm pela borda da chapa"):"")+
+         ".  Ag = "+G.Ag.toFixed(2).replace(".",",")+" cm2.",
+         G.truncado?150:120,G.truncado?60:130,G.truncado?45:150,5.4); li+=3.5;
+      nt(XL,li,"Tracao: escoamento da secao bruta "+G.NtEsb.toFixed(1).replace(".",",")+
+         " kN  ·  ruptura da secao liquida "+G.NtRsl.toFixed(1).replace(".",",")+" kN.",120,130,150,5.4); li+=3.5;
+      if(G.nComp>1&&G.disp>0.05)
+        nt(XL,li,"ATENCAO: os metodos de K divergem "+G.disp.toFixed(1).replace(".",",")+" % nesta chapa, de "+
+           G.Nmin.toFixed(1).replace(".",",")+" a "+G.Nmax.toFixed(1).replace(".",",")+
+           " kN. A escolha do metodo e do projetista e tem de constar da memoria de calculo.",150,60,45,5.4);
+      else
+        nt(XL,li,"Nesta chapa os metodos de K convergem: a esbeltez efetiva cai na faixa em que a norma dispensa a reducao.",120,130,150,5.4);
+      li+=3.5;
+      if(G.U){
+        nt(XL,li,"Forca Uniforme (AISC DG 29): alfa - beta.tg0 = eb.tg0 - ec  ->  alfa necessario "+
+           (G.U.aIdeal*10).toFixed(1).replace(".",",")+" mm, informado "+(G.U.aR*10).toFixed(1).replace(".",",")+" mm.",120,130,150,5.4); li+=3.5;
+        nt(XL,li,"Interface VIGA: Hb "+G.U.Hb.toFixed(1).replace(".",",")+" kN (cisalhamento) e Vb "+
+           G.U.Vb.toFixed(1).replace(".",",")+" kN (normal)"+
+           (G.U.Mb>1e-9?(" com Mb "+(G.U.Mb/100).toFixed(2).replace(".",",")+" kN.m"):"")+
+           ".   Interface PILAR: Vc "+G.U.Vc.toFixed(1).replace(".",",")+" kN (cisalhamento) e Hc "+
+           G.U.Hc.toFixed(1).replace(".",",")+" kN (normal).",120,130,150,5.4); li+=3.5;
+        nt(XL,li,"Interacao "+G.interT+" nas secoes criticas: viga "+G.U.IV.v.toFixed(3).replace(".",",")+
+           (G.U.okV?" OK":" EXCEDE")+"  ·  pilar "+G.U.IC.v.toFixed(3).replace(".",",")+(G.U.okC2?" OK":" EXCEDE")+
+           ".  Momento pelo modulo "+(G.baseM==="PL"?"PLASTICO":"ELASTICO")+".",
+           (G.U.okV&&G.U.okC2)?120:150,(G.U.okV&&G.U.okC2)?130:60,(G.U.okV&&G.U.okC2)?150:45,5.4); li+=3.5;
+      }
+      nt(XL,li,"FORA DO ESCOPO: cisalhamento de bloco (ver a calculadora de chapas tracionadas, que governa com frequencia em gusset parafusado),",150,60,45,5.4); li+=3.5;
+      nt(XL,li,"ligacao da diagonal a chapa, verificacao da barra diagonal, e enrijecedores na alma da viga e do pilar pelo item 5.7.",120,130,150,5.4);
 
     } else if(G.tipo==="solda"){
       if(G.MEM&&G.MEM.length){
