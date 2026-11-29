@@ -1,8 +1,8 @@
 {
   "meta": {
     "titulo": "ProjectARK · Pré-dimensionamento de Equipamentos",
-    "versao": "2.18.0",
-    "atualizado_em": "2026-11-28",
+    "versao": "2.19.0",
+    "atualizado_em": "2026-11-29",
     "observacao": "Ferramenta de pré-dimensionamento de equipamentos mecânicos. Os resultados são estimativas iniciais (pré-projeto) e não substituem o cálculo detalhado nem a folha de dados do fabricante.",
     "menu": [
       {
@@ -122,7 +122,8 @@
           "Tracionada com Efeito Alavanca (chapa em aba de perfil)",
           "Excêntrica por Corte (carga fora do CG)",
           "Solda — filete e chanfro",
-          "Chapa Gusset (nó de contraventamento)"
+          "Chapa Gusset (nó de contraventamento)",
+          "Chapa Simples soldada ao Pilar (shear tab)"
         ]
       }
     ],
@@ -185,7 +186,8 @@
         "Planta de Carbonização e Pirólise (biomassa, RSU e pneu)": "Carbonization and Pyrolysis Plant (biomass, MSW and tyres)",
         "Fundação de Equipamento (sapata, estaca e tubulão)": "Equipment Foundation (footing, piles and caisson)",
         "Solda — filete e chanfro": "Weld — fillet and groove",
-        "Chapa Gusset (nó de contraventamento)": "Gusset Plate (bracing node)"
+        "Chapa Gusset (nó de contraventamento)": "Gusset Plate (bracing node)",
+        "Chapa Simples soldada ao Pilar (shear tab)": "Shear Tab welded to Column"
       }
     }
   },
@@ -1104,6 +1106,25 @@
       "subgrupo_en": "Weld — fillet and groove"
     },
     {
+      "id": "ligacao-chapa-simples-pilar",
+      "grupo": "Ligações",
+      "subgrupo": "Chapa Simples soldada ao Pilar (shear tab)",
+      "subtipo": "Perna do filete que liga a chapa simples à face do pilar, pelos dois caminhos de ruptura, com verificação independente da chapa ao cisalhamento",
+      "fabricante": "Pré-dimensionamento",
+      "modelo": "Solda de Chapa Simples em Pilar",
+      "calculadora": "chapa_simples_pilar",
+      "descricao": "A ligação flexível mais comum do mercado, e a que mais engana. Dimensiona a perna do filete que liga a chapa simples à face do pilar para a reação de cálculo da viga, com a solda tratada como cisalhamento puro ao longo do cordão. O engano está em qual caminho governa. A garganta do filete vale 0,707 da perna, então o metal depositado entrega 0,60·0,707·fw/γw2 por centímetro de cordão para cada centímetro de perna; a face de fusão não tem o 0,707 — ela é a perna cheia — mas paga fy em vez de fw. Com chapa A36 e eletrodo E70 o primeiro dá 15,24 e o segundo 13,64: quem manda é a chapa, não o eletrodo. Dimensionar só pelo eletrodo dá perna menor e derruba a resposta um degrau. A calculadora mostra os dois lados a lado, diz qual governa e por quê, e sobe o resultado à perna comercial, não a um 3,5 mm que ninguém especifica. Verifica também a CHAPA, que a conta da solda não cobre, por escoamento e por ruptura ao cisalhamento da seção cheia junto ao cordão. São seções diferentes: a da solda é a perna, a da chapa é a espessura inteira, e nada garante que a maior seja a da solda. Uma chapa de 6,3 × 230 mm em A36 resiste 197,6 kN: com 200 kN de reação a solda passa com 4 mm e a chapa não passa. Quando isso acontece, a calculadora diz a espessura comercial e o comprimento que resolveriam, e avisa que engrossar o filete não adianta. Eletrodo, aço da chapa, aço do pilar, as duas espessuras e o número de lados soldados são selecionáveis, com perna mínima e máxima aplicadas automaticamente. Fora do escopo: parafusos, pressão de contato, cisalhamento de bloco na chapa, a excentricidade entre a linha de parafusos e a face do pilar, e as verificações locais da alma da viga e do pilar.",
+      "referencia": "Solda de chapa simples em pilar conforme ABNT NBR 8800:2008, solda em cisalhamento puro. Metal da solda 0,60·Aw·fw/γw2 com Aw = 0,707·b·L por filete; metal base na face de fusão 0,60·AMB·fy/γa1 com AMB = b·L por filete e o menor fy da junta. Perna mínima pela Tabela 10 da NBR 8800:2008 (Tabela 11 na edição de 2024) e perna máxima na borda. Chapa verificada ao cisalhamento por escoamento e por ruptura. Coeficientes γa1 = 1,10, γa2 = 1,35 e γw2 = 1,35.",
+      "resumo": "Perna do filete da chapa simples no pilar pelos dois caminhos de ruptura, com a perna comercial adotada e a verificação independente da chapa ao cisalhamento.",
+      "normas": [
+        "NBR 8800:2008"
+      ],
+      "modelo_en": "Shear Tab Weld to Column",
+      "resumo_en": "Fillet weld leg for a shear tab welded to a column flange, along both failure paths, with the commercial leg adopted and an independent shear check of the plate itself.",
+      "grupo_en": "Connections",
+      "subgrupo_en": "Shear Tab welded to Column"
+    },
+    {
       "id": "ligacao-chapa-gusset",
       "grupo": "Ligações",
       "subgrupo": "Chapa Gusset (nó de contraventamento)",
@@ -1125,5 +1146,5 @@
       "subgrupo_en": "Gusset Plate (bracing node)"
     }
   ],
-  "versao": "2.18.0"
+  "versao": "2.19.0"
 }
