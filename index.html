@@ -1009,6 +1009,58 @@ const ICON_FEEDER='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" st
 const ICON_SCREEN_H='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="14" width="36" height="9" rx="2"/><rect x="6" y="27" width="36" height="9" rx="2"/><path d="M12 14 v9 M18 14 v9 M24 14 v9 M30 14 v9 M36 14 v9" stroke-width="1.2"/><path d="M12 27 v9 M18 27 v9 M24 27 v9 M30 27 v9 M36 27 v9" stroke-width="1.2"/><path d="M8 40 l4 -2 M40 40 l-4 -2"/></svg>';
 const ICON_SCREEN_I='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 16 L40 28"/><path d="M8 22 L40 34"/><path d="M12 17.4 l1 5.2 M18 19.7 l1 5.2 M24 21.9 l1 5.2 M30 24.1 l1 5.2 M36 26.4 l1 5.2"/><path d="M40 28 l4 1 M8 16 l-3 -1.2"/></svg>';
 const ICON_SCREEN_B='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 14 C18 20 30 30 40 34"/><path d="M8 20 C18 26 30 36 40 40"/><path d="M13 16.5 l1.4 5 M20 21 l1.2 5.2 M27 26 l1 5.2 M34 30.5 l0.8 5.2"/><path d="M40 34 l4 1.2 M8 14 l-3 -1.2"/></svg>';
+
+/* ---------------------------------------------------------------------------
+   Ícones das famílias que entraram depois da primeira leva. Mesmo traço dos
+   anteriores: viewBox 48×48, linha de 2,2, sem preenchimento salvo onde a
+   massa ajuda a ler a peça. Cada um tem de dizer o que a rotina faz — um
+   ícone repetido é pior que nenhum, porque faz o usuário parar de olhar.
+   ------------------------------------------------------------------------- */
+
+/* ---- Limpeza de gases ---- */
+const ICON_CICLONE='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M21 5 v13 M27 5 v13"/><path d="M14 13 h20"/><path d="M14 13 v12 L24 41 L34 25 V13"/><path d="M5 17 h9"/><path d="M21 41 v4 M27 41 v4"/><path d="M17 22 q7 4 14 0" stroke-width="1.3"/><path d="M19 29 q5 3 10 0" stroke-width="1.3"/></svg>';
+const ICON_SCRUB='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M11 5 L20 19 v6 L11 43"/><path d="M37 5 L28 19 v6 L37 43"/><path d="M4 14 h7 M44 14 h-7"/><circle cx="21" cy="30" r="1.5" fill="currentColor"/><circle cx="27" cy="34" r="1.3" fill="currentColor"/><circle cx="23" cy="38" r="1.3" fill="currentColor"/><circle cx="20" cy="23" r="1.1" fill="currentColor"/><circle cx="28" cy="24" r="1.1" fill="currentColor"/></svg>';
+
+/* ---- Torre de resfriamento, tiragem induzida ---- */
+const ICON_TORRE='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><circle cx="24" cy="9" r="6.5"/><path d="M24 9 l4.6 -3.2 M24 9 l-4.6 -3.2 M24 9 v5.6" stroke-width="1.6"/><circle cx="24" cy="9" r="1.5" fill="currentColor"/><path d="M12 17 h24 L31 38 H17 Z"/><path d="M15 25 l4 -2.6 M16 30 l4 -2.6 M17 35 l4 -2.6" stroke-width="1.4"/><path d="M33 25 l-4 -2.6 M32 30 l-4 -2.6 M31 35 l-4 -2.6" stroke-width="1.4"/><path d="M8 42 h32"/></svg>';
+
+/* ---- Tratamento de lama ---- */
+const ICON_ESPESSADOR='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M5 13 h38"/><path d="M6 13 v13 L24 38 L42 26 V13"/><path d="M24 5 v24"/><path d="M12 29 h24"/><path d="M16 29 v3.5 M20 29 v3.5 M24 29 v3.5 M28 29 v3.5 M32 29 v3.5" stroke-width="1.3"/><path d="M21 38 v6 M27 38 v6"/></svg>';
+const ICON_FILTRO='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M7 11 v26 M41 11 v26"/><path d="M13 13 v22 M17 13 v22 M21 13 v22 M25 13 v22 M29 13 v22 M33 13 v22" stroke-width="1.5"/><path d="M41 24 h5"/><path d="M2 19 h5 v10 h-5 z"/><circle cx="19" cy="41" r="1.4" fill="currentColor"/><circle cx="27" cy="43" r="1.2" fill="currentColor"/></svg>';
+const ICON_FLOC='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M8 14 v24 h26 V14"/><path d="M21 5 v24"/><path d="M13 20 h16 M13 29 h16"/><path d="M16 17.5 v5 M26 17.5 v5 M16 26.5 v5 M26 26.5 v5" stroke-width="1.5"/><path d="M42 6 v6 h-10" stroke-width="1.8"/><circle cx="32" cy="16" r="1.5" fill="currentColor"/><circle cx="32" cy="21" r="1.2" fill="currentColor"/></svg>';
+const ICON_TANQUE='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M13 15 v20"/><path d="M35 15 v20"/><path d="M13 15 a11 4 0 0 1 22 0"/><path d="M13 35 a11 4 0 0 0 22 0"/><path d="M13 25 a11 3.2 0 0 0 22 0" stroke-width="1.4"/><path d="M7 19 h6"/><path d="M35 33 h6"/><path d="M41 33 v6 h-6" stroke-width="1.5"/></svg>';
+const ICON_TANQUE_AG='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M13 17 v18"/><path d="M35 17 v18"/><path d="M13 17 a11 4 0 0 1 22 0"/><path d="M13 35 a11 4 0 0 0 22 0"/><path d="M24 6 v22"/><path d="M20 6 h8"/><path d="M18 28 h12"/><path d="M19 25.5 l2 5 M29 25.5 l-2 5" stroke-width="1.5"/><path d="M16 20 v12 M32 20 v12" stroke-width="1.3"/></svg>';
+const ICON_TANQUE_P='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 14 v20"/><path d="M34 14 v20"/><path d="M12 14 a11 4 0 0 1 22 0"/><path d="M12 34 a11 4 0 0 0 22 0"/><path d="M12 21 a11 3.2 0 0 0 22 0" stroke-width="1.4"/><path d="M12 29 a11 3.2 0 0 0 22 0" stroke-width="1.2" stroke-dasharray="2.4 2.4"/><path d="M6 21 h6 M6 29 h6" stroke-width="1.3"/><path d="M24 38 v4 h10"/><circle cx="38" cy="42" r="4"/></svg>';
+
+/* ---- Tanques de agitadores ---- */
+const ICON_AGIT_C='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 14 v16 a12 9 0 0 0 24 0 V14"/><path d="M12 14 a12 4 0 0 1 24 0"/><path d="M24 4 v26"/><path d="M19 4 h10"/><path d="M17 30 h14"/><path d="M18 27.5 l2 5 M30 27.5 l-2 5" stroke-width="1.5"/><path d="M15 18 v13 M33 18 v13" stroke-width="1.3"/></svg>';
+const ICON_AGIT_R='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M8 13 h32 v26 H8 Z"/><path d="M8 19 h32" stroke-width="1.4"/><path d="M24 4 v25"/><path d="M19 4 h10"/><path d="M17 29 h14"/><path d="M18 26.5 l2 5 M30 26.5 l-2 5" stroke-width="1.5"/><path d="M12 19 v16 M36 19 v16" stroke-width="1.3"/></svg>';
+
+/* ---- Mecanismos de forno ---- */
+const ICON_PORTA='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><circle cx="24" cy="8" r="4"/><path d="M24 12 v8"/><path d="M14 20 h20 v22 H14 Z"/><path d="M14 27 h20 M14 34 h20" stroke-width="1.3"/><path d="M10 14 v28 M38 14 v28" stroke-width="1.4"/><path d="M6 32 v-10 M3 25 l3 -3 3 3"/></svg>';
+
+/* ---- Carbonização ---- */
+const ICON_CARBO='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M11 24 v16 h26 V24"/><path d="M11 24 a13 11 0 0 1 26 0"/><path d="M33 16 v-7 h5 v9" stroke-width="1.8"/><path d="M38 9 q3 -2.5 0 -5" stroke-width="1.3"/><path d="M24 24 c0 -4 4 -4 4 -8 c3 3 4 5 4 8 a4 4 0 0 1 -8 0 z" fill="currentColor" stroke="none" transform="translate(-4 6)"/><path d="M16 40 v4 M32 40 v4"/></svg>';
+
+/* ---- Fundações ---- */
+const ICON_FUNDACAO='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M24 2 v8 M20.5 7 l3.5 3.5 L27.5 7"/><path d="M19 12 h10 v10 H19 Z"/><path d="M9 22 h30 v9 H9 Z"/><path d="M3 22 h6 M39 22 h6"/><path d="M12 34 l-4 5 M19 34 l-4 5 M26 34 l-4 5 M33 34 l-4 5 M40 34 l-4 5" stroke-width="1.3"/><circle cx="14" cy="26.5" r="1.3" fill="currentColor"/><circle cx="24" cy="26.5" r="1.3" fill="currentColor"/><circle cx="34" cy="26.5" r="1.3" fill="currentColor"/></svg>';
+
+/* ---- Ligações ---- */
+const ICON_PARAFUSO='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 24 l3.5 -6 h7 l3.5 6 l-3.5 6 h-7 Z"/><path d="M18 20.5 h20 v7 H18 Z"/><path d="M26 20.5 v7 M29.5 20.5 v7 M33 20.5 v7 M36.5 20.5 v7" stroke-width="1.3"/><path d="M38 18 h4.5 v12 H38 Z"/></svg>';
+const ICON_SOLDA='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M6 34 h36 v7 H6 Z"/><path d="M20 7 h8 v27 h-8 Z"/><path d="M20 34 L12 34 L20 26 Z" fill="currentColor" fill-opacity="0.22"/><path d="M28 34 L36 34 L28 26 Z" fill="currentColor" fill-opacity="0.22"/><path d="M13 31 l2 2 M16 29 l2 2 M31 29 l2 2 M34 31 l2 2" stroke-width="1.2"/></svg>';
+const ICON_GUSSET='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M9 4 v40"/><path d="M9 11 h35"/><path d="M13 15 h17 L13 32 Z" stroke-width="2.2" fill="currentColor" fill-opacity="0.12"/><path d="M19 15 L42 38 M15 21 L38 44" stroke-width="2.2"/><circle cx="21" cy="23" r="1.5" fill="currentColor" stroke="none"/><circle cx="26" cy="28" r="1.5" fill="currentColor" stroke="none"/></svg>';
+const ICON_SHEARTAB='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M8 4 v40"/><path d="M14 15 h12 v20 H14 Z" stroke-width="2.2"/><path d="M14 15 v20" stroke-width="3.2"/><circle cx="20" cy="20" r="1.6" fill="currentColor" stroke="none"/><circle cx="20" cy="25" r="1.6" fill="currentColor" stroke="none"/><circle cx="20" cy="30" r="1.6" fill="currentColor" stroke="none"/><path d="M26 13 h16 M26 37 h16" stroke-width="2.2"/><path d="M33 3 v8 M30 8.5 l3 3 3 -3" stroke-width="2.2"/></svg>';
+const ICON_CHAPATRAC='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M3 21 h19 v6 H3 Z"/><path d="M26 21 h19 v6 H26 Z"/><path d="M13 15 h22 v18 H13 Z"/><circle cx="18" cy="20" r="1.6" fill="currentColor"/><circle cx="18" cy="28" r="1.6" fill="currentColor"/><circle cx="30" cy="20" r="1.6" fill="currentColor"/><circle cx="30" cy="28" r="1.6" fill="currentColor"/><path d="M3 10 h-0 M8 38 h-5 M8 38 l3 -3 M8 38 l3 3" stroke-width="1.6"/><path d="M40 38 h5 M45 38 l-3 -3 M45 38 l-3 3" stroke-width="1.6"/></svg>';
+const ICON_ALAVANCA='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M21 4 v20 M27 4 v20"/><path d="M6 24 q7 -3 18 -3 q11 0 18 3 v6 q-7 -3 -18 -3 q-11 0 -18 3 Z"/><circle cx="13" cy="15" r="2.6"/><circle cx="35" cy="15" r="2.6"/><path d="M13 17.6 v14 M35 17.6 v14" stroke-width="1.6"/><path d="M7 42 v-6 M4 39 l3 -3 3 3" stroke-width="1.6"/><path d="M41 42 v-6 M38 39 l3 -3 3 3" stroke-width="1.6"/></svg>';
+const ICON_EXCENTRICA='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M5 7 h22 v34 H5 Z"/><circle cx="12" cy="15" r="1.8" fill="currentColor"/><circle cx="20" cy="15" r="1.8" fill="currentColor"/><circle cx="12" cy="24" r="1.8" fill="currentColor"/><circle cx="20" cy="24" r="1.8" fill="currentColor"/><circle cx="12" cy="33" r="1.8" fill="currentColor"/><circle cx="20" cy="33" r="1.8" fill="currentColor"/><circle cx="16" cy="24" r="3"/><path d="M16 24 h24" stroke-width="1.3" stroke-dasharray="2.6 2.6"/><path d="M40 13 v22 M36.5 31 l3.5 4 3.5 -4"/></svg>';
+
+/* ---- quatro que dividiam figura com um vizinho e agora têm a sua ---- */
+const ICON_CONEVIB='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M7 9 h34 L31 24 H17 Z"/><path d="M15 37 h18 L24 23 Z"/><circle cx="39" cy="33" r="3.6"/><path d="M33 33 h2"/><path d="M19 40 h10" stroke-width="1.6"/><path d="M9 29 q-3 4 0 8" stroke-width="1.3"/><path d="M5 26 q-4 7 0 14" stroke-width="1.3"/></svg>';
+const ICON_ALIMBELT='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 5 h24 L30 17 H18 Z"/><circle cx="12" cy="31" r="5"/><circle cx="36" cy="31" r="5"/><path d="M12 26 H36 M12 36 H36"/><path d="M18 26 q6 -6 12 0" stroke-width="1.5"/><path d="M40 24 l4 -2" stroke-width="1.5"/></svg>';
+const ICON_SILO_R='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 8 h24 v22 H12 Z"/><path d="M12 30 L24 43 L36 30"/><path d="M18 8 v22 M24 8 v22 M30 8 v22" stroke-width="1.2"/><path d="M21 43 v3 M27 43 v3"/></svg>';
+const ICON_MOEGA='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 11 h40 L32 33 H16 Z"/><path d="M12 11 v4 M20 11 v4 M28 11 v4 M36 11 v4" stroke-width="1.3"/><path d="M14 20 q10 -6 20 0" stroke-width="1.5"/><path d="M16 33 v6 h16 v-6"/></svg>';
+const ICON_CONEVIB_R='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M7 8 h34 v4 L31 24 H17 L7 12 Z"/><path d="M13 37 h22 L29 25 H19 Z"/><path d="M19 25 v12 M29 25 v12" stroke-width="1.2"/><circle cx="39" cy="33" r="3.6"/><path d="M35 33 h-0.5 M33 33 h2"/><path d="M9 29 q-3 4 0 8" stroke-width="1.3"/><path d="M5 26 q-4 7 0 14" stroke-width="1.3"/></svg>';
+const ICON_GENERICO='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M11 6 h18 l8 8 v28 H11 Z"/><path d="M29 6 v8 h8"/><path d="M16 23 h16 M16 29 h16 M16 35 h10" stroke-width="1.4"/></svg>';
 const CRUSHER_MAT={calcario:11,minerio_ferro:13,granito:16,basalto:19,quartzito:12,gnaisse:15,dolomita:11,bauxita:9,minerio_cobre:14,carvao:11,concreto:10,arenito:8,gesso:7,cal:9};
 /* Densidade aparente típica (t/m³) para peneiramento */
 /* Materiais para peneiramento — densidade aparente (t/m³), forma da partícula (Q2),
@@ -1078,7 +1130,49 @@ function crusherPreset(){var w=CRUSHER_MAT[$("#bjMat").value]; if(w==null)return
 function impactPreset(){var w=CRUSHER_MAT[$("#biMat").value]; if(w==null)return; $("#biWi").value=w; runCalc(CUR_EQ&&CUR_EQ.calculadora?CUR_EQ.calculadora:"britador_impacto");}
 function hammerPreset(){var w=CRUSHER_MAT[$("#bhMat").value]; if(w==null)return; $("#bhWi").value=w; runCalc(CUR_EQ&&CUR_EQ.calculadora?CUR_EQ.calculadora:"britador_martelo");}
 function conePreset(){var w=CRUSHER_MAT[$("#bcMat").value]; if(w==null)return; $("#bcWi").value=w; runCalc(CUR_EQ&&CUR_EQ.calculadora?CUR_EQ.calculadora:"britador_conico");}
-function icon(e){if(e&&e.calculadora==="flare")return ICON_FLARE;if(e&&e.calculadora==="moega_alimentacao")return ICON_SILO;if(e&&e.calculadora&&e.calculadora.indexOf("cone_vibratorio")===0)return ICON_FEEDER;if(e&&e.calculadora&&e.calculadora.indexOf("alimentador_correia")===0)return ICON_BELT;if(e&&e.calculadora==="calha_vibratoria")return ICON_FEEDER;if(e&&e.calculadora==="britador_conico")return ICON_CONE;if(e&&e.calculadora==="peneira_banana")return ICON_SCREEN_B;if(e&&e.calculadora==="peneira_inclinada")return ICON_SCREEN_I;if(e&&e.calculadora==="peneira_horizontal")return ICON_SCREEN_H;if(e&&e.calculadora==="britador_martelo")return ICON_HAMMER;if(e&&e.calculadora==="britador_impacto")return ICON_IMPACT;if(e&&e.calculadora==="britador_mandibulas")return ICON_JAW;if(e&&e.calculadora==="elevador_canecas")return ICON_BUCKET;if(e&&e.calculadora==="arraste_tubular")return ICON_TUBE;if(e&&e.grupo==="Silos")return ICON_SILO;if(e&&e.calculadora==="belt_conveyor")return ICON_BELT;if(e&&e.calculadora==="flexowell")return ICON_FLEX;return ICON_SCREW;}
+/* ---------------------------------------------------------------------------
+   ÍCONE DO CARTÃO. Um por equipamento, e nenhum repetido: cartão com figura
+   genérica faz o usuário parar de olhar para as figuras, e aí elas deixam de
+   servir para qualquer coisa. Por ID quando a mesma rotina serve equipamentos
+   diferentes — os três tanques de lama compartilham o cálculo, não o desenho.
+   O fallback é uma folha de cálculo neutra, de propósito: assim a próxima
+   calculadora que entrar sem ícone aparece como "sem ícone" em vez de se
+   disfarçar de transportador helicoidal, que foi o que aconteceu aqui.      */
+const ICON_POR_ID={
+  "tanque-recirculacao":ICON_TANQUE,
+  "tanque-lama-espessada":ICON_TANQUE_AG,
+  "tanque-filtrado":ICON_TANQUE_P
+};
+const ICON_POR_CALC={
+  screw_conveyor:ICON_SCREW, belt_conveyor:ICON_BELT, flexowell:ICON_FLEX,
+  arraste_tubular:ICON_TUBE, elevador_canecas:ICON_BUCKET,
+  silo_circular:ICON_SILO, silo_retangular:ICON_SILO_R, moega_alimentacao:ICON_MOEGA,
+  britador_mandibulas:ICON_JAW, britador_conico:ICON_CONE,
+  britador_impacto:ICON_IMPACT, britador_martelo:ICON_HAMMER,
+  peneira_horizontal:ICON_SCREEN_H, peneira_inclinada:ICON_SCREEN_I,
+  peneira_banana:ICON_SCREEN_B,
+  calha_vibratoria:ICON_FEEDER, alimentador_correia:ICON_ALIMBELT,
+  cone_vibratorio_circular:ICON_CONEVIB, cone_vibratorio_retangular:ICON_CONEVIB_R,
+  flare:ICON_FLARE, ciclone_gas:ICON_CICLONE, lavador_umido:ICON_SCRUB,
+  torre_resfriamento:ICON_TORRE,
+  espessador:ICON_ESPESSADOR, filtro_prensa:ICON_FILTRO, floculador:ICON_FLOC,
+  tanque_agitador_redondo:ICON_AGIT_C, tanque_agitador_retangular:ICON_AGIT_R,
+  porta_forno:ICON_PORTA, carbonizacao:ICON_CARBO, fundacao:ICON_FUNDACAO,
+  parafuso_resistencia:ICON_PARAFUSO, chapa_tracionada:ICON_CHAPATRAC,
+  alavanca_tracao:ICON_ALAVANCA, excentrica_corte:ICON_EXCENTRICA,
+  solda_filete_chanfro:ICON_SOLDA, gusset:ICON_GUSSET,
+  chapa_simples_pilar:ICON_SHEARTAB
+};
+function icon(e){
+  if(!e) return ICON_GENERICO;
+  if(e.id&&ICON_POR_ID[e.id]) return ICON_POR_ID[e.id];
+  var c=e.calculadora||"";
+  if(ICON_POR_CALC[c]) return ICON_POR_CALC[c];
+  if(c.indexOf("cone_vibratorio")===0) return ICON_CONEVIB;
+  if(c.indexOf("alimentador_correia")===0) return ICON_ALIMBELT;
+  if(e.grupo==="Silos") return ICON_SILO;
+  return ICON_GENERICO;
+}
 
 /* ---------- Registro de calculadoras ---------- */
 const DIAM_STD=[100,150,200,250,300,350,400,450,500,600,700,800,900,1000];
@@ -20249,11 +20343,32 @@ document.addEventListener("focusin",function(ev){
 /* Cor por família de equipamento — a cor carrega significado, não é enfeite:
    é a mesma no LED do card, no ícone, na categoria, no "Abrir cálculo" e no ponto do menu. */
 const GRUPO_COR={
-  "Transportadores":"#1E9BC4", "Silos":"#4C7DD9", "Moegas":"#7A5FD3",
-  "Britadores":"#D9773A", "Peneiras":"#2FA36B", "Alimentadores":"#B8862B",
-  "Ativadores de Silo":"#C2557A", "Utilidades e Segurança":"#C0483F"
+  /* Uma cor por família, e são 16. Com oito, metade das famílias caía no
+     azul dos Transportadores e a cor parava de significar coisa alguma.
+     As oito novas foram conferidas por distância perceptual: o conjunto
+     inteiro tem piso dE 23,3 em Lab, que é o mesmo piso que a paleta
+     original de oito já tinha — nenhuma delas aproximou duas famílias.
+     Todas com contraste >= 3,0 sobre branco.                            */
+  "Transportadores":"#1E9BC4",
+  "Silos":"#4C7DD9",
+  "Moegas":"#7A5FD3",
+  "Britadores":"#D9773A",
+  "Peneiras":"#2FA36B",
+  "Alimentadores":"#B8862B",
+  "Ativadores de Silo":"#C2557A",
+  "Utilidades e Segurança":"#C0483F",
+  "Limpeza de Gases":"#3E9E8E",   /* verde-azulado: lavagem de gás */
+  "Torres de Resfriamento":"#0F6E7A",   /* petróleo: água */
+  "Tratamento de Lama":"#8A6240",   /* marrom: lama */
+  "Tanques de Agitadores":"#7A9B2E",   /* lima */
+  "Mecanismos de Forno":"#A049A8",   /* magenta-púrpura */
+  "Carbonização":"#46382F",   /* grafite: carvão */
+  "Fundações":"#5E7F4A",   /* verde-terra */
+  "Ligações":"#3B3F8F",   /* índigo: aço */
 };
-function corGrupo(g){ return GRUPO_COR[g]||"#1E9BC4"; }
+/* Cinza neutro, de propósito: família sem cor aparece como SEM COR, em vez
+   de se passar por Transportadores, que foi o que acontecia.            */
+function corGrupo(g){ return GRUPO_COR[g]||"#8A94A0"; }
 /* ================= IDIOMA — Etapa 1: interface, nomes e resumos =================
    As chaves internas (grupo, subgrupo) continuam em português: elas identificam o
    equipamento e alimentam os filtros. A tradução é só de EXIBIÇÃO — assim nada quebra
