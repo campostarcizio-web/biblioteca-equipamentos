@@ -15494,7 +15494,7 @@ var PB_DB=[19.05,22.23,25.40,31.75,38.10,44.45,50.80];
 var PB_DBPOL={19.05:'3/4"',22.23:'7/8"',25.40:'1"',31.75:'1 1/4"',
               38.10:'1 1/2"',44.45:'1 3/4"',50.80:'2"'};
 /* Espessuras comerciais de chapa, em mm. */
-var PB_ESP=[12.50,16.00,19.00,22.40,25.00,31.50,37.50,50.00,63.00,75.00];
+var PB_ESP=[12.50,16.00,19.00,22.40,25.00,31.50,37.50,50.00,63.00,75.00,80.00,90.00,100.00];
 
 /* ============================================================================
    NÚCLEO:  distribuição de tensões sob a placa para UM eixo de flexão.
@@ -15601,6 +15601,96 @@ function pbMrd(N,H,B,a,sR,FtRdTot){
   return lo;
 }
 
+/* ============================================================================
+   ACI 318:2025 — resistências do CONCRETO para o grupo de chumbadores.
+   ----------------------------------------------------------------------------
+   Extraída para função própria porque é usada DUAS vezes: na busca do bloco
+   ideal, que a chama dezenas de vezes com tamanhos de tentativa, e na
+   verificação final. Duas cópias do mesmo código divergiriam na primeira
+   correção, e a busca passaria a procurar um bloco por um critério que a
+   verificação não usa.
+
+   Tudo em N, mm e MPa; a saída já volta em kN.
+   ========================================================================== */
+function pbACI(c){
+  var hef=c.hef, ca1=c.ca1, ca2=c.ca2, ha=c.ha, db=c.db, nt=c.nt, nb=c.nb;
+  var caMin=Math.min(ca1,ca2);
+  var s1=(nt>1)?(c.espalha/(nt-1)):0;            /* espaçamento na linha, mm */
+  var phiT=(nb>=4)?0.75:0.65;                    /* concreto, com redundância */
+  var phiV=0.75;
+  var psiA_T=c.pre?(c.armsup?1.00:0.95):([null,
+                 (c.armsup?1.00:0.85),(c.armsup?0.85:0.75),(c.armsup?0.75:0.60)][c.cat]||0.75);
+  var psiA_V=c.pre?(c.armsup?1.00:0.95):(c.armsup?1.00:0.95);
+
+  /* -- cone de concreto -- */
+  var ANco=9*hef*hef;
+  var ext1=Math.min(ca1,1.5*hef)+1.5*hef;
+  var ext2=2*Math.min(ca2,1.5*hef)+(nt-1)*Math.min(s1,3*hef);
+  var ANc=Math.min(ext1*ext2, nt*ANco);
+  var psiEdN=(caMin>=1.5*hef)?1.0:(0.7+0.3*caMin/(1.5*hef));
+  var psiCN=c.fiss?1.00:(c.pre?1.25:1.40);
+  var psiCpN=c.pre?1.0:((caMin>=4*hef)?1.0:Math.max(Math.min(caMin,4*hef)/(4*hef),1.5*hef/(4*hef)));
+  var psiEcN=1.0;                                /* resultante no centróide */
+  /* ψcm,N só vale com os tracionados a 1,5hef ou mais da borda; quem decide o
+     resto (razão compressão/tração e braço z) é a distribuição, que vem pronta */
+  var psiCmN=(ca1>=1.5*hef)?(c.psiCmBase||1.0):1.0;
+  var kc=c.pre?10.04:7.11;
+  var Nb_=kc*Math.sqrt(c.fck)*Math.pow(hef,1.5);
+  var NbAlt=null;
+  if(c.pre&&c.ancor==="PORCA"&&hef>=279&&hef<=635){
+    NbAlt=3.9*Math.sqrt(c.fck)*Math.pow(hef,5/3);
+    if(NbAlt>Nb_) Nb_=NbAlt;
+  }
+  var Ncbg=phiT*(ANc/ANco)*psiA_T*psiEcN*psiEdN*psiCN*psiCpN*psiCmN*Nb_/1000;
+
+  /* -- arrancamento (pullout), por chumbador -- */
+  var psiCP=c.fiss?1.0:1.4;
+  var Npn;
+  if(c.ancor==="GANCHO"){
+    var eh=Math.max(3*db,Math.min(4.5*db,4*db));
+    Npn=phiT*psiA_T*psiCP*0.9*eh*db*c.fck/1000;
+  } else {
+    Npn=phiT*psiA_T*psiCP*8*c.Abrgmm*c.fck/1000;
+  }
+
+  /* -- ruptura lateral do concreto, só se ca1 < 0,4·hef -- */
+  var Nsb=null, sbAplica=(ca1<0.4*hef&&c.ancor!=="GANCHO");
+  if(sbAplica){
+    var base=13.28*ca1*Math.sqrt(c.Abrgmm)*Math.sqrt(c.fck);
+    if(ca2<3*ca1){
+      var rz=Math.min(Math.max(ca2/ca1,1.0),3.0);
+      base=base*(1+rz)/4;
+    }
+    var sGrp=(nt>1)?s1:0;
+    if(nt>1&&sGrp<6*ca1) Nsb=phiT*(1+sGrp/(6*ca1))*psiA_T*base/1000;
+    else Nsb=phiT*psiA_T*base/1000*nt;
+  }
+
+  /* -- cortante: ruptura na borda de concreto -- */
+  var le=Math.min(hef,8*db);
+  var Vb=Math.min(0.5812*Math.pow(le/db,0.2)*Math.sqrt(db)*Math.sqrt(c.fck)*Math.pow(ca1,1.5),
+                  3.765*Math.sqrt(c.fck)*Math.pow(ca1,1.5));
+  var AVco=4.5*ca1*ca1;
+  var prof=Math.min(1.5*ca1, ha>0?ha:1.5*ca1);
+  var largV=2*Math.min(ca2,1.5*ca1)+(nt-1)*Math.min(s1,3*ca1);
+  var AVc=Math.min(prof*largV, nt*AVco);
+  var psiEdV=(ca2>=1.5*ca1)?1.0:(0.7+0.3*ca2/(1.5*ca1));
+  var psiCV=c.fiss?(c.armsup?1.2:1.0):1.4;
+  var psiHV=(ha>0&&ha<1.5*ca1)?Math.max(Math.sqrt(1.5*ca1/ha),1.0):1.0;
+  var Vcbg=phiV*(AVc/AVco)*psiA_V*psiEdV*psiCV*psiHV*Vb/1000;
+  var kcp=(hef>=63.5)?2.0:1.0;
+  var Vcp=kcp*Ncbg;
+
+  return {ANc:ANc,ANco:ANco,psiEdN:psiEdN,psiCN:psiCN,psiCpN:psiCpN,psiEcN:psiEcN,
+    psiCmN:psiCmN,psiA_T:psiA_T,psiA_V:psiA_V,phiT:phiT,phiV:phiV,kc:kc,Nb_:Nb_,NbAlt:NbAlt,
+    Ncbg:Ncbg,Npn:Npn,psiCP:psiCP,sbAplica:sbAplica,Nsb:Nsb,
+    Vb:Vb,AVc:AVc,AVco:AVco,psiEdV:psiEdV,psiCV:psiCV,psiHV:psiHV,Vcbg:Vcbg,
+    kcp:kcp,Vcp:Vcp,s1:s1,le:le,
+    VconcRd:Math.min(Vcbg,Vcp),
+    govVconc:(Vcbg<=Vcp)?"ruptura na borda":"pryout",
+    NconcRd:Math.min(Ncbg, Npn*nt, sbAplica?Nsb:Infinity)};
+}
+
 /* ==========================================================================
    A CALCULADORA
    ========================================================================== */
@@ -15652,7 +15742,7 @@ function placaBaseCalc(){
              {id:"pbD",v:d,gt:0,lt:5000},{id:"pbBf",v:bf,gt:0,lt:5000},
              {id:"pbTf",v:tf,gt:0,lt:500},{id:"pbTw",v:tw,gt:0,lt:500},
              {id:"pbFck",v:fck,gt:0,lt:120},{id:"pbGrauteH",v:hGr,min:0,max:300},
-             {id:"pbBlocoH",v:blH,gt:0,lt:20000},{id:"pbMu",v:mu,gt:0,lt:2}])) return null;
+             {id:"pbBlocoH",v:blH,min:0,max:20000},{id:"pbMu",v:mu,gt:0,lt:2}])) return null;
 
   var fyPl=(aPl==="OUTRO")?fyPlIn:APL.fy;
   if(aPl==="OUTRO"&&!reqOK([{id:"pbFyPl",v:fyPlIn,gt:0,lt:200}])) return null;
@@ -15744,40 +15834,148 @@ function placaBaseCalc(){
     if(!axOK) ax=Math.max(lx/2-a1,0.5);
     if(!ayOK) ay=Math.max(ly/2-a1,0.5);
 
-    /* --- embutimento e distâncias de borda ------------------------------- */
+    /* --- embutimento ----------------------------------------------------- */
     var hef=(hefIn>0)?(hefIn/10):(12*dbcm);      /* cm */
-    var blXc=(blX>0)?blX/10:0, blYc=(blY>0)?blY/10:0, blHc=blH/10;
-    /* distância do chumbador à borda do bloco: metade da sobra entre o bloco
-       e a linha de chumbadores. Sem bloco informado, usa o mínimo do ASCE. */
-    var ca1=(ca1In>0)?ca1In/10:((blXc>0)?Math.max(blXc/2-ax,0.1):Math.max(4*dbcm,11.43));
-    var ca2=(ca2In>0)?ca2In/10:((blYc>0)?Math.max(blYc/2-ay,0.1):Math.max(4*dbcm,11.43));
-    var caMin=Math.min(ca1,ca2);
+    var Abrg0=pbAbrg(db), Abrgmm0=Abrg0*100;
 
-    /* ===================== 3. TENSÃO RESISTENTE DO CONCRETO ============== */
-    /* A2 é a maior área homotética a A1, concêntrica, contida no bloco. O
-       fator de ampliação é o MENOR dos dois lados, porque a homotetia é
-       única: k = min(1 + 2·folgaX/lx , 1 + 2·folgaY/ly).                  */
-    var A1=lx*ly, k2=1, A2=A1, temBloco=(blXc>0&&blYc>0);
-    if(temBloco){
-      var fx=(blXc-lx)/2, fy2=(blYc-ly)/2;
-      if(fx<0||fy2<0) k2=1;
-      else k2=Math.min(1+2*fx/lx, 1+2*fy2/ly);
-      if(k2<1) k2=1;
-      A2=k2*k2*A1;
-    }
-    var sRdLivre=0.85*fckc/PB_GC*k2;
-    var sRdCap=1.7*fckc/PB_GC;
-    var sR=Math.min(sRdLivre,sRdCap);
-    var capAtiva=(sRdLivre>sRdCap+1e-12);
+    /* ====================================================================
+       3. O BLOCO
+       --------------------------------------------------------------------
+       Deixar o bloco em zero não quer dizer "ignore o bloco": quer dizer
+       "proponha um". Antes, o zero caía no afastamento mínimo do ASCE e em
+       A2/A1 = 1, o que é a hipótese mais pessimista que existe — e fazia o
+       cone de concreto reprovar por um bloco que ninguém tinha escolhido.
 
-    /* ===================== 4. DISTRIBUIÇÃO POR COMBINAÇÃO =============== */
-    var DIS=[],q2;
-    for(q2=0;q2<COMB.length;q2++){
-      var C=COMB[q2];
-      var Dx=pbDistrib(C.N,C.Mx,lx,ly,ax,sR);
-      var Dy=pbDistrib(C.N,C.My,ly,lx,ay,sR);
-      DIS.push({c:C,x:Dx,y:Dy});
+       Agora a calculadora PROCURA o menor bloco que faz o concreto passar.
+       A busca é legítima porque o problema é monótono: crescer o bloco
+         · aumenta ca1 e ca2, logo a área projetada do cone e ψed;
+         · aumenta A2/A1, logo σc,Rd — e com σc,Rd maior a resultante de
+           compressão encurta e a TRAÇÃO no chumbador CAI (y·σc,Rd é
+           decrescente em σc,Rd, com limite K/p).
+       Os dois efeitos empurram para o mesmo lado, então bisseção serve.
+
+       Há um teto útil: passados ca = 1,5·hef o cone não cresce mais, e
+       passado A2/A1 = 4 a tensão bate no limite 1,7·fck/γc. Crescer além
+       disso é desperdício de concreto, e a busca para ali.
+       ==================================================================== */
+    var blHc0=(blH>0)?blH/10:0;
+    var usuX=(blX>0), usuY=(blY>0), usuH=(blH>0);
+
+    function avaliar(bx,by,bh){
+      /* -- distâncias de borda -- */
+      var c1=(ca1In>0)?ca1In/10:((bx>0)?Math.max(bx/2-ax,0.1):Math.max(4*dbcm,11.43));
+      var c2=(ca2In>0)?ca2In/10:((by>0)?Math.max(by/2-ay,0.1):Math.max(4*dbcm,11.43));
+      /* -- tensão resistente: A2 é a maior área homotética a A1, concêntrica,
+         contida no bloco. O fator é o MENOR dos dois lados: a homotetia é
+         única. -- */
+      var A1=lx*ly, k2=1, A2=A1, tem=(bx>0&&by>0);
+      if(tem){
+        var fx=(bx-lx)/2, fy2=(by-ly)/2;
+        k2=(fx<0||fy2<0)?1:Math.min(1+2*fx/lx, 1+2*fy2/ly);
+        if(k2<1) k2=1;
+        A2=k2*k2*A1;
+      }
+      var sLivre=0.85*fckc/PB_GC*k2, sCap=1.7*fckc/PB_GC;
+      var sRv=Math.min(sLivre,sCap);
+      /* -- distribuição por combinação -- */
+      var D2=[],q3;
+      for(q3=0;q3<COMB.length;q3++){
+        var Cq=COMB[q3];
+        D2.push({c:Cq, x:pbDistrib(Cq.N,Cq.Mx,lx,ly,ax,sRv),
+                       y:pbDistrib(Cq.N,Cq.My,ly,lx,ay,sRv)});
+      }
+      var sft=0, vsd=0, gov=null, eqOK=true;
+      for(q3=0;q3<D2.length;q3++){
+        if(D2[q3].x.SFt>sft){ sft=D2[q3].x.SFt; gov=D2[q3].x; }
+        if(D2[q3].y.SFt>sft){ sft=D2[q3].y.SFt; gov=D2[q3].y; }
+        if(D2[q3].c.V>vsd) vsd=D2[q3].c.V;
+        if(!D2[q3].x.ok||!D2[q3].y.ok) eqOK=false;
+      }
+      /* -- ψcm,N da distribuição -- */
+      var pcm=1.0;
+      if(gov&&gov.SFt>0&&gov.y>0){
+        var Fcx=gov.y*gov.B*gov.sR;
+        if(Fcx/gov.SFt>0.8) pcm=Math.max(2-(gov.a+(gov.H/2-gov.y/2))*10/(1.5*hef*10),1.0);
+      }
+      var ac=pbACI({hef:hef*10,ca1:c1*10,ca2:c2*10,ha:bh*10,db:db,nt:nt0,nb:nb,
+        espalha:2*ay*10,fck:fck,pre:pre,armsup:armSup,cat:cat,fiss:fiss,
+        ancor:ancor,Abrgmm:Abrgmm0,psiCmBase:pcm});
+      var okC=(ac.Ncbg>=sft-1e-9);
+      var okP=(ac.Npn>=sft/nt0-1e-9);
+      var okS=(!ac.sbAplica)||(ac.Nsb>=sft-1e-9);
+      var okI=!(ac.NconcRd>0&&ac.VconcRd>0) ||
+              (Math.pow(sft/ac.NconcRd,5/3)+Math.pow(vsd/ac.VconcRd,5/3)<=1.0);
+      return {ca1:c1,ca2:c2,A1:A1,A2:A2,k2:k2,sR:sRv,sLivre:sLivre,sCap:sCap,
+        temBloco:tem,capAtiva:(sLivre>sCap+1e-12),DIS:D2,SFt:sft,V:vsd,ac:ac,
+        ok:(eqOK&&okC&&okP&&okS&&okI),eqOK:eqOK,okC:okC,okP:okP,okS:okS,okI:okI};
     }
+
+    var nt0=nb/2;
+    var blXc,blYc,blHc,blocoProposto=false,blocoBasta=true,AV;
+
+    if(usuX&&usuY){
+      blXc=blX/10; blYc=blY/10;
+      blHc=usuH?blHc0:pbAlturaBloco();
+      AV=avaliar(blXc,blYc,blHc);
+    } else {
+      blocoProposto=true;
+      /* mínimo: contorno da placa mais a folga construtiva da Tabela 18, o
+         Nb,mín tabelado, e o afastamento mínimo do ASCE até a borda        */
+      var folgaT=T18?((T18.a3-T18.a1)/10):a1;
+      var caASCE=Math.max((pre?4:6)*dbcm, 11.43);
+      var minX=Math.max(lx+2*folgaT, T18?T18.Nb/10:0, 2*(ax+caASCE));
+      var minY=Math.max(ly+2*folgaT, 2*(ay+caASCE));
+      /* teto útil: ca = 1,5·hef satura o cone; A2/A1 = 4 satura a tensão */
+      var maxX=Math.max(minX, 2*(ax+1.5*hef), 2*lx);
+      var maxY=Math.max(minY, 2*(ay+1.5*hef), 2*ly);
+      blHc=usuH?blHc0:pbAlturaBloco();
+      var vMax=avaliar(maxX,maxY,usuH?blHc0:pbAlturaBloco(maxX));
+      if(!vMax.ok){
+        /* nem o bloco máximo útil resolve: fica com ele e a saída dirá o que
+           falta (quase sempre armadura suplementar, que o cone não enxerga) */
+        blXc=maxX; blYc=maxY; blocoBasta=false;
+      } else {
+        var loT=0, hiT=1;
+        if(avaliar(minX,minY,usuH?blHc0:pbAlturaBloco(minX)).ok){ loT=0; hiT=0; }
+        else{
+          for(var it=0;it<40;it++){
+            var md=(loT+hiT)/2;
+            var bxm=minX+md*(maxX-minX), bym=minY+md*(maxY-minY);
+            if(avaliar(bxm,bym,usuH?blHc0:pbAlturaBloco(bxm)).ok) hiT=md; else loT=md;
+          }
+        }
+        blXc=minX+hiT*(maxX-minX); blYc=minY+hiT*(maxY-minY);
+        /* arredonda para múltiplo de 50 mm para cima — bloco se executa em
+           dimensão redonda, não em 1.863 mm */
+        blXc=Math.ceil(blXc/5)*5; blYc=Math.ceil(blYc/5)*5;
+      }
+      blHc=usuH?blHc0:pbAlturaBloco(blXc);
+      AV=avaliar(blXc,blYc,blHc);
+    }
+
+    /* altura do bloco: Ab = máx(h1 + 150 mm ; Nb) pela Tabela 18, e nunca
+       menos que o embutimento mais 150 mm de cobrimento sob a porca. Quando o
+       cortante vai pelos chumbadores, 1,5·ca1 evita a penalidade ψh,V.    */
+    function pbAlturaBloco(bx){
+      /* altura pelo que a FÍSICA pede: o chumbador embutido mais cobrimento
+         sob a porca de ancoragem, e, quando o cortante vai pelos chumbadores,
+         1,5·ca1 para não pagar a penalidade ψh,V do ACI.
+         A Tabela 18 ainda pede Ab ≥ máx(h1 + 150 ; Nb), e o Nb amarra a
+         altura à dimensão em PLANTA — um bloco de 1,8 m de lado pediria 1,8 m
+         de altura. Isso é exigência da via de DISPENSA da NBR, não da
+         resistência, e forçá-la aqui entregaria um pedestal monstruoso a quem
+         nem precisa dela. Fica como item da conferência da Tabela 18, visível,
+         para quem quiser seguir aquele caminho.                           */
+      var h=hef+15;
+      if(T18) h=Math.max(h, (T18.h1+150)/10);
+      if(mecV==="CHUMBADOR"&&bx>0) h=Math.max(h, 1.5*Math.max(bx/2-ax,1));
+      return Math.ceil(h/5)*5;
+    }
+
+    var ca1=AV.ca1, ca2=AV.ca2, caMin=Math.min(ca1,ca2);
+    var A1=AV.A1, A2=AV.A2, k2=AV.k2, temBloco=AV.temBloco;
+    var sR=AV.sR, sRdLivre=AV.sLivre, sRdCap=AV.sCap, capAtiva=AV.capAtiva;
+    var DIS=AV.DIS;
 
     /* ===================== 5. FLEXÃO DA PLACA ===================== */
     /* Balanços. O 0,95d e o 0,80bf do perfil I vêm do AISC DG 1; o tubular
@@ -15849,7 +16047,8 @@ function placaBaseCalc(){
       tpMinBarra:tpMinBarra,tpReq:tpReq,tpAdot:tpAdot,tp:tp,tpcm:tpcm,
       okTp:okTp,tpProposto:tpProposto,nt:nt,temMom:temMom,temTrac:temTrac,
       fyPl:fyPl,fyCh:fyCh,fuCh:fuCh,dcm:dcm,bfcm:bfcm,tfcm:tfcm,twcm:twcm,
-      fckc:fckc});
+      fckc:fckc,blocoProposto:blocoProposto,blocoBasta:blocoBasta,
+      alturaProposta:!usuH});
   }
 
   /* ======================================================================
@@ -15895,13 +16094,18 @@ function placaBaseCalc(){
       t18("fck do bloco",fck.toFixed(0)+" MPa","≥ "+T.fck+" MPa (fck,mín da tabela)",(fck>=T.fck-1e-9));
       t18("Espessura da arruela especial",(S.ta*10).toFixed(1)+" mm","≥ "+T.ta.toFixed(1)+" mm",(S.ta*10>=T.ta-1e-9));
       t18("a1 — furo à borda da placa",(S.a1*10).toFixed(0)+" mm","≥ "+T.a1+" mm",(S.a1*10>=T.a1-1e-9));
-      t18("h1 — altura do bloco",(S.blHc*10).toFixed(0)+" mm","≥ "+T.h1+" mm",(S.blHc*10>=T.h1-1e-9));
       var NbNec=Math.max(T.Nb, S.lx*10+2*(T.a3-T.a1));
       var BbNec=S.ly*10+2*(T.a3-T.a1);
-      t18("Nb — bloco na direção x",(S.blXc>0?(S.blXc*10).toFixed(0)+" mm":"não informado"),
-          "≥ máx("+T.Nb+" ; lx + 2(a3−a1) = "+NbNec.toFixed(0)+") mm",(S.blXc>0&&S.blXc*10>=NbNec-1e-9));
-      t18("Bb — bloco na direção y",(S.blYc>0?(S.blYc*10).toFixed(0)+" mm":"não informado"),
-          "≥ ly + 2(a3−a1) = "+BbNec.toFixed(0)+" mm",(S.blYc>0&&S.blYc*10>=BbNec-1e-9));
+      var AbNec=Math.max(T.h1+150, NbNec);
+      t18("Nb — bloco na direção x",(S.blXc*10).toFixed(0)+" mm"+(S.blocoProposto?"  (proposto)":""),
+          "≥ máx("+T.Nb+" ; lx + 2(a3−a1) = "+NbNec.toFixed(0)+") mm",(S.blXc*10>=NbNec-1e-9));
+      t18("Bb — bloco na direção y",(S.blYc*10).toFixed(0)+" mm"+(S.blocoProposto?"  (proposto)":""),
+          "≥ ly + 2(a3−a1) = "+BbNec.toFixed(0)+" mm",(S.blYc*10>=BbNec-1e-9));
+      t18("Ab — altura do bloco",(S.blHc*10).toFixed(0)+" mm"+(S.alturaProposta?"  (proposta)":""),
+          "≥ máx(h1 + 150 ; Nb) = "+AbNec.toFixed(0)+" mm",(S.blHc*10>=AbNec-1e-9));
+      t18("h1 — comprimento do chumbador no bloco",
+          (S.hef*10+0.5*(T.r2+S.db)).toFixed(0)+" mm  (hef + 0,5(r2+db))","≥ "+T.h1+" mm",
+          (S.hef*10+0.5*(T.r2+S.db)>=T.h1-1e-9));
       var daMax=(T.h1-0.5*(T.r2+db))/2;
       t18("da — chumbador à armadura vertical","a detalhar","≤ (h1 − 0,5(r2+db))/2 = "+daMax.toFixed(0)+
           " mm, senão recalcular a armadura mínima",true);
@@ -15910,97 +16114,41 @@ function placaBaseCalc(){
     t18("Graute","≥ 2·fck = "+(2*fck).toFixed(0)+" MPa","NBR 8800 6.7.1.5.d",true);
 
     /* ============ 8. VIA B — ACI 318:2025, ANCORAGEM CURTA ============== */
-    /* Tudo em N, mm e MPa; converte para kN no fim.                        */
+    /* O cálculo em si está em pbACI, no topo do arquivo: a mesma função que a
+       busca do bloco ideal usa. Aqui só se monta o contexto e se lê o
+       resultado, para não existir uma segunda cópia das fórmulas.         */
     var hefmm=S.hef*10, ca1mm=S.ca1*10, ca2mm=S.ca2*10, hamm=S.blHc*10;
     var Abrg=pbAbrg(db), Abrgmm=Abrg*100;            /* cm2 e mm2 */
-    var s1=(nt>1)?(2*S.ay*10/(nt-1)):0;              /* mm, espaçamento na linha */
-    var phiT=(nb>=4)?0.75:0.65;                      /* concreto, com redundância */
-    var phiV=0.75;
-    var psiA_T=pre?(armSup?1.00:0.95):([null,
-                   (armSup?1.00:0.85),(armSup?0.85:0.75),(armSup?0.75:0.60)][cat]||0.75);
-    var psiA_V=pre?(armSup?1.00:0.95):(armSup?1.00:0.95);
 
-    /* -- cone de concreto -- */
-    var ANco=9*hefmm*hefmm;
-    var ext1=Math.min(ca1mm,1.5*hefmm)+1.5*hefmm;
-    var ext2=2*Math.min(ca2mm,1.5*hefmm)+(nt-1)*Math.min(s1,3*hefmm);
-    var ANc=Math.min(ext1*ext2, nt*ANco);
-    var psiEdN=(S.caMin*10>=1.5*hefmm)?1.0:(0.7+0.3*(S.caMin*10)/(1.5*hefmm));
-    var psiCN=fiss?1.00:(pre?1.25:1.40);
-    var psiCpN=pre?1.0:((S.caMin*10>=4*hefmm)?1.0:Math.max(Math.min(S.caMin*10,4*hefmm)/(4*hefmm),
-                        1.5*hefmm/(4*hefmm)));
-    var psiEcN=1.0;    /* resultante no centróide do grupo tracionado */
-    /* ψcm,N: só com binário tração-compressão, tracionados longe da borda e
-       razão compressão/tração acima de 0,8. z é o braço do binário.        */
-    var psiCmN=1.0, zBin=null;
-    var Dgov=null;
+    /* ψcm,N depende da distribuição: só existe com binário tração-compressão,
+       razão compressão/tração acima de 0,8 e braço z curto. */
+    var psiCmBase=1.0, zBin=null, Dgov=null;
     for(i=0;i<S.DIS.length;i++){
       var Dq=S.DIS[i];
       if(Dq.x.SFt>=SFtMax-1e-9&&SFtMax>0) Dgov=Dq.x;
       if(Dq.y.SFt>=SFtMax-1e-9&&SFtMax>0&&!Dgov) Dgov=Dq.y;
     }
     if(Dgov&&Dgov.SFt>0&&Dgov.y>0){
-      var Fc=Dgov.y*Dgov.B*Dgov.sR;
+      var Fcg=Dgov.y*Dgov.B*Dgov.sR;
       zBin=Dgov.a+(Dgov.H/2-Dgov.y/2);
-      if(ca1mm>=1.5*hefmm && Fc/Dgov.SFt>0.8) psiCmN=Math.max(2-zBin*10/(1.5*hefmm),1.0);
-    }
-    var kc=pre?10.04:7.11;
-    var Nb_=kc*Math.sqrt(fck)*Math.pow(hefmm,1.5);                 /* N */
-    var NbAlt=null;
-    if(pre&&ancor==="PORCA"&&hefmm>=279&&hefmm<=635){
-      NbAlt=3.9*Math.sqrt(fck)*Math.pow(hefmm,5/3);
-      if(NbAlt>Nb_) Nb_=NbAlt;
-    }
-    var Ncbg=phiT*(ANc/ANco)*psiA_T*psiEcN*psiEdN*psiCN*psiCpN*psiCmN*Nb_/1000;  /* kN, grupo */
-    var rCone=(Ncbg>0)?SFtMax/Ncbg:0;
-    var okCone=(rCone<=1.0);
-
-    /* -- arrancamento (pullout), por chumbador -- */
-    var psiCP=fiss?1.0:1.4;
-    var Npn;
-    if(ancor==="GANCHO"){
-      var eh=Math.max(3*db,Math.min(4.5*db,4*db));       /* mm, dentro da faixa */
-      Npn=phiT*psiA_T*psiCP*0.9*eh*db*fck/1000;          /* kN */
-    } else {
-      Npn=phiT*psiA_T*psiCP*8*Abrgmm*fck/1000;           /* kN */
-    }
-    var rPull=(Npn>0)?FtSd/Npn:0;
-    var okPull=(rPull<=1.0);
-
-    /* -- ruptura lateral do concreto, só se ca1 < 0,4·hef -- */
-    var Nsb=null, rSb=0, okSb=true, sbAplica=(ca1mm<0.4*hefmm&&ancor!=="GANCHO");
-    if(sbAplica){
-      var base=13.28*ca1mm*Math.sqrt(Abrgmm)*Math.sqrt(fck);       /* N */
-      if(ca2mm<3*ca1mm){
-        var rz=Math.min(Math.max(ca2mm/ca1mm,1.0),3.0);
-        base=base*(1+rz)/4;
-      }
-      var sGrp=(nt>1)?s1:0;
-      if(nt>1&&sGrp<6*ca1mm) Nsb=phiT*(1+sGrp/(6*ca1mm))*psiA_T*base/1000;
-      else Nsb=phiT*psiA_T*base/1000*nt;
-      rSb=(Nsb>0)?SFtMax/Nsb:0; okSb=(rSb<=1.0);
+      if(Fcg/Dgov.SFt>0.8) psiCmBase=Math.max(2-zBin*10/(1.5*hefmm),1.0);
     }
 
-    /* -- cortante: ruptura na borda de concreto -- */
-    var le=Math.min(hefmm,8*db);
-    var Vb=Math.min(0.5812*Math.pow(le/db,0.2)*Math.sqrt(db)*Math.sqrt(fck)*Math.pow(ca1mm,1.5),
-                    3.765*Math.sqrt(fck)*Math.pow(ca1mm,1.5));     /* N */
-    var AVco=4.5*ca1mm*ca1mm;
-    var prof=Math.min(1.5*ca1mm, hamm>0?hamm:1.5*ca1mm);
-    var largV=2*Math.min(ca2mm,1.5*ca1mm)+(nt-1)*Math.min(s1,3*ca1mm);
-    var AVc=Math.min(prof*largV, nt*AVco);
-    var psiEdV=(ca2mm>=1.5*ca1mm)?1.0:(0.7+0.3*ca2mm/(1.5*ca1mm));
-    var psiCV=fiss?(armSup?1.2:1.0):1.4;
-    var psiHV=(hamm>0&&hamm<1.5*ca1mm)?Math.max(Math.sqrt(1.5*ca1mm/hamm),1.0):1.0;
-    var Vcbg=phiV*(AVc/AVco)*psiA_V*psiEdV*psiCV*psiHV*Vb/1000;    /* kN, grupo */
-    /* pryout */
-    var kcp=(hefmm>=63.5)?2.0:1.0;
-    var Vcp=kcp*Ncbg;
-    var VconcRd=Math.min(Vcbg,Vcp);
-    var govVconc=(Vcbg<=Vcp)?"ruptura na borda":"pryout";
+    var AC=pbACI({hef:hefmm,ca1:ca1mm,ca2:ca2mm,ha:hamm,db:db,nt:nt,nb:nb,
+      espalha:2*S.ay*10,fck:fck,pre:pre,armsup:armSup,cat:cat,fiss:fiss,
+      ancor:ancor,Abrgmm:Abrgmm,psiCmBase:psiCmBase});
 
-    /* -- esforços combinados no concreto, ACI 17.8 -- */
-    var NconcRd=Math.min(Ncbg, Npn*nt, sbAplica?Nsb:Infinity);
+    var ANc=AC.ANc, ANco=AC.ANco, psiEdN=AC.psiEdN, psiCN=AC.psiCN, psiCpN=AC.psiCpN,
+        psiEcN=AC.psiEcN, psiCmN=AC.psiCmN, psiA_T=AC.psiA_T, psiA_V=AC.psiA_V,
+        phiT=AC.phiT, phiV=AC.phiV, kc=AC.kc, Nb_=AC.Nb_, NbAlt=AC.NbAlt, s1=AC.s1,
+        Ncbg=AC.Ncbg, Npn=AC.Npn, psiCP=AC.psiCP, sbAplica=AC.sbAplica, Nsb=AC.Nsb,
+        Vb=AC.Vb, AVc=AC.AVc, AVco=AC.AVco, psiEdV=AC.psiEdV, psiCV=AC.psiCV,
+        psiHV=AC.psiHV, Vcbg=AC.Vcbg, kcp=AC.kcp, Vcp=AC.Vcp, le=AC.le;
+
+    var rCone=(Ncbg>0)?SFtMax/Ncbg:0;              var okCone=(rCone<=1.0);
+    var rPull=(Npn>0)?FtSd/Npn:0;                  var okPull=(rPull<=1.0);
+    var rSb=(sbAplica&&Nsb>0)?SFtMax/Nsb:0;        var okSb=(!sbAplica)||(rSb<=1.0);
+    var VconcRd=AC.VconcRd, govVconc=AC.govVconc, NconcRd=AC.NconcRd;
     var govNconc=(NconcRd===Ncbg)?"cone de concreto":((NconcRd===Npn*nt)?"arrancamento":"ruptura lateral");
     var intConc=(NconcRd>0&&VconcRd>0)
       ? Math.pow(SFtMax/NconcRd,5/3)+Math.pow(VSdMax/VconcRd,5/3) : 0;
@@ -16247,6 +16395,8 @@ function placaBaseCalc(){
     {sec:"MEMORIAL DE CÁLCULO — entrada · equação · resultado · critério · status"},
     {k:"VEREDITO",v:"PL "+vt(S.lx*10,0)+" × "+vt(S.ly*10,0)+" × "+vt(S.tp,1)+" mm"+
        "   ·   "+nb+" chumbadores Ø "+(PB_DBPOL[S.db]||vt(S.db,2)+" mm")+
+       "   ·   bloco "+vt(S.blXc*10,0)+" × "+vt(S.blYc*10,0)+" × "+vt(S.blHc*10,0)+" mm"+
+       (S.blocoProposto?" (proposto)":"")+
        "   ·   "+(R.okTudo?"✓ aprovada":("⚠ "+nR+" verificação(ões) reprovada(s)")),hi:!R.okTudo}
   ].concat(MEM.map(function(m){
       var lb=({APROVADO:"✓ APROVADO",REPROVADO:"⚠ REPROVADO",VERIFICAR:"○ A VERIFICAR",
@@ -16270,13 +16420,40 @@ function placaBaseCalc(){
        vt(R.FtSd,1)+" kN por chumbador tracionado ("+R.nt+" de "+nb+"), vindos de "+R.FtQuem+
        "   ·   VSd = "+vt(R.VSdMax,1)+" kN ("+R.VQuem+"), "+vt(R.FvSd,1)+" kN por chumbador"},
 
-    {sec:"2 — O CONCRETO SOB A PLACA"},
+    {sec:"2 — O BLOCO E O CONCRETO SOB A PLACA"},
+    {k:(S.blocoProposto?"BLOCO PROPOSTO":"BLOCO informado"),
+      v:vt(S.blXc*10,0)+" × "+vt(S.blYc*10,0)+" mm em planta × "+vt(S.blHc*10,0)+" mm de altura"+
+        (S.alturaProposta?"  (altura proposta)":"")+
+        (S.blocoProposto
+          ? ("   —   é o MENOR bloco que faz o concreto passar em todos os estados-limites: "+
+             "cone, arrancamento, ruptura lateral, borda por cortante e combinados. "+
+             "A busca é por bisseção, e vale porque crescer o bloco melhora tudo ao mesmo tempo: "+
+             "aumenta ca1 e ca2, logo a área projetada do cone, e aumenta A2/A1, logo σc,Rd — "+
+             "e com σc,Rd maior a resultante de compressão encurta e a tração no chumbador CAI. "+
+             (S.blocoBasta
+               ? ("Teto da busca: ca = 1,5·hef = "+vt(1.5*S.hef*10,0)+" mm, onde o cone satura, e A2/A1 = 4, "+
+                  "onde a tensão bate no limite 1,7·fck/γc. Crescer além disso é concreto jogado fora.")
+               : "⚠ NEM o bloco máximo útil resolve. Crescer mais não adianta — o caminho é armadura suplementar, embutimento maior ou mais chumbadores."))
+          : "   —   informado por você; a calculadora não mexeu nele."),
+      hi:(S.blocoProposto&&!S.blocoBasta)},
     {k:"Tensão resistente",v:"σc,Rd = 0,85·fck/γc·√(A2/A1) = 0,85·"+vt(fck/10,2)+"/1,40·"+vt(S.k2,3)+
        " = "+vt(S.sRdLivre,3)+" kN/cm²"+
        (S.capAtiva?("   →   limitado pelo teto 1,7·fck/γc = "+vt(S.sRdCap,3)):"")+
        "   →   σc,Rd = "+vt(S.sR,3)+" kN/cm² = "+vt(S.sR*10,2)+" MPa"+
-       (S.temBloco?("   ‖   bloco "+vt(S.blXc*10,0)+" × "+vt(S.blYc*10,0)+" mm dá A2/A1 = "+vt(S.k2*S.k2,2))
-                  :"   ‖   bloco não informado — A2/A1 = 1, que é a hipótese conservadora"),hi:false}
+       "   ‖   A2/A1 = "+vt(S.k2*S.k2,2)+"   ·   ca1 = "+vt(S.ca1*10,0)+" mm   ·   ca2 = "+
+       vt(S.ca2*10,0)+" mm   ·   1,5·hef = "+vt(1.5*S.hef*10,0)+" mm",hi:false},
+    {k:"⚠ O pedestal não sai de graça",v:
+       "Crescer o bloco resolve o chumbador e piora a placa, e as duas coisas vêm da MESMA causa. "+
+       "Na grande excentricidade a tensão de contato é fixada em σc,Rd; um pedestal maior sobe σc,Rd pelo "+
+       "confinamento, o bloco comprimido encurta e se concentra, e o momento no balanço da placa sobe na "+
+       "mesma proporção — a espessura anda com a raiz disso. "+
+       (S.capAtiva
+         ? ("Aqui o confinamento já está no teto, σc,Rd = 1,7·fck/γc = "+vt(S.sRdCap*10,2)+
+            " MPa, o dobro do valor sem confinamento. A espessura necessária de "+vt(S.tpReq,1)+
+            " mm reflete isso.")
+         : ("Aqui o confinamento vale √(A2/A1) = "+vt(S.k2,3)+", ainda abaixo do teto de 2,0."))+
+       " Se a placa ficar cara demais, a saída não é encolher o pedestal — é enrijecer a placa ou afastar "+
+       "os chumbadores, que alivia a tração sem mexer em σc,Rd.",hi:(S.tpReq>50)}
   ]).concat(S.DIS.map(function(D){
       var exx=isFinite(D.x.e)?("e = "+vt(D.x.e,2)+" cm"):"momento puro";
       return {k:D.c.nome+"   ·   "+sn(D.c.N)+", Mx "+vt(D.c.Mx/100,1)+" kNm, My "+vt(D.c.My/100,1)+" kNm",
@@ -16528,6 +16705,7 @@ function placaBaseCalc(){
     d:d,bf:bf,tf:tf,tw:tw,tipo2:tipo,acoPl:aPl,acoPlT:(aPl==="OUTRO"?"informado":APL.t),fyPl:S.fyPl,
     fck:fck,sR:S.sR,sRdLivre:S.sRdLivre,sRdCap:S.sRdCap,k2:S.k2,A1:S.A1,A2:S.A2,
     capAtiva:S.capAtiva,temBloco:S.temBloco,blX:S.blXc*10,blY:S.blYc*10,blH:S.blHc*10,
+    blocoProposto:S.blocoProposto,blocoBasta:S.blocoBasta,alturaProposta:S.alturaProposta,
     mB:S.mB*10,nB:S.nB*10,lmax:S.lmax*10,MplMax:S.MplMax,MplQuem:S.MplQuem,
     nb:nb,nt:R.nt,db:S.db,dbPol:(PB_DBPOL[S.db]||""),acoCh:aChV,
     acoChT:(aChV==="OUTRO"?"informado":ACH.t),fyCh:S.fyCh,fuCh:S.fuCh,
@@ -16653,7 +16831,11 @@ function placaBaseCroqui(G){
      navegador acusou em 283 dos 338 croquis. Então o espaço da seta é
      RESERVADO em unidades de desenho antes de calcular a escala, e o modelo
      é ajustado ao que sobra.                                               */
-  var blx=(G.temBloco&&G.blX>0)?G.blX:lx*1.35;
+  /* o bloco proposto chega a ser 3x a placa; desenhado inteiro, a placa e o
+     diagrama de tensões viram um risco. Desenha-se truncado em 1,9·lx, com a
+     dimensão real escrita no rodapé do painel.                            */
+  var blxReal=(G.blX>0)?G.blX:lx*1.35;
+  var blx=Math.min(blxReal,1.9*lx), blxTrunc=(blxReal>1.9*lx+1e-9);
   var blh=G.hef*1.25;
   var hg0=Math.max(G.hGr,8), tpv0=Math.max(G.tp,10);
   var hcol0=Math.max(lx*0.42,60);
@@ -16694,9 +16876,11 @@ function placaBaseCroqui(G){
        há a faixa do graute, de 2 unidades, e a cota encavalava na placa.  */
     /* presos acima da linha do rodapé: com bloco raso o diagrama termina
        baixo e o rótulo da tensão caía em cima dos números do rodapé. */
-    var yCota=Math.min(CY(0)+hTen+2.4, yLin-7.8);
-    D.cotaH(x0,x1,yCota,"y = "+nf(ymm,0));
-    D.txt((x0+x1)/2,Math.min(CY(0)+hTen+7.2,yLin-3.0),
+    /* o teto é a linha do rodapé do painel do corte (yP0+hP), onde fica a
+       legenda do bloco — e não yLin, que é 4,5 unidades mais abaixo. */
+    var yTeto=yP0+hP-1.0;
+    D.cotaH(x0,x1,Math.min(CY(0)+hTen+2.4,yTeto-5.0),"y = "+nf(ymm,0));
+    D.txt((x0+x1)/2,Math.min(CY(0)+hTen+7.2,yTeto),
           "σc,Sd "+nf(Dg.xsig*10,2)+" MPa",{c:CTENL,fs:4.9,al:"center",b:true});
   }
   /* chumbadores em corte, lado tracionado em -x */
@@ -16730,7 +16914,9 @@ function placaBaseCroqui(G){
     D.txt(CX(0),yN-9.6,"N "+nf(Dg.N,0)+" kN   ·   M "+nf(Dg.Mx/100,0)+" kNm",
           {c:(sobe?CVM:CAZ),fs:5.2,al:"center",b:true});
   }
-  D.txt(xC,yP0+hP+3.0,"graute "+nf(G.hGr,0)+" mm   ·   bloco fck "+nf(G.fck,0)+" MPa",{c:CGR,fs:4.8});
+  D.txt(xC,yP0+hP+3.0,"bloco "+nf(G.blX,0)+"×"+nf(G.blY,0)+"×"+nf(G.blH,0)+
+        (G.blocoProposto?(blxTrunc?" prop./trunc.":" proposto"):(blxTrunc?" truncado":""))+
+        "  ·  fck "+nf(G.fck,0)+"  ·  graute "+nf(G.hGr,0),{c:CGR,fs:4.3});
 
   /* =================== RODAPÉ =================== */
   D.linha(4,yLin,W-4,yLin,{c:[200,212,228],e:0.3});
@@ -21753,11 +21939,11 @@ const CALCS={
       {id:"pbLx",label:"DIMENSÃO lx da placa — paralela à ALTURA d do pilar   (0 = propor)",unidade:"mm",tipo:"number",valor:0,step:"25"},
       {id:"pbLy",label:"DIMENSÃO ly da placa — paralela à LARGURA bf   (0 = propor)",unidade:"mm",tipo:"number",valor:0,step:"25"},
       {id:"pbTp",label:"ESPESSURA tp da placa   (0 = propor a comercial)",unidade:"mm",tipo:"number",valor:0,step:"1"},
-      {tipo:"head",label:"Concreto do bloco ou pedestal"},
+      {tipo:"head",label:"Concreto do bloco ou pedestal — deixe as dimensões em 0 e a calculadora propõe o MENOR bloco que atende a todos os estados-limites"},
       {id:"pbFck",label:"fck do concreto",unidade:"MPa",tipo:"number",valor:25,step:"5"},
-      {id:"pbBlocoX",label:"DIMENSÃO do bloco na direção x   (0 = não informado, usa A2/A1 = 1)",unidade:"mm",tipo:"number",valor:0,step:"50"},
-      {id:"pbBlocoY",label:"DIMENSÃO do bloco na direção y   (0 = não informado)",unidade:"mm",tipo:"number",valor:0,step:"50"},
-      {id:"pbBlocoH",label:"ALTURA do bloco ou pedestal  h1",unidade:"mm",tipo:"number",valor:800,step:"50"},
+      {id:"pbBlocoX",label:"DIMENSÃO do bloco na direção x   (0 = PROPOR o bloco que atende a tudo)",unidade:"mm",tipo:"number",valor:0,step:"50"},
+      {id:"pbBlocoY",label:"DIMENSÃO do bloco na direção y   (0 = PROPOR)",unidade:"mm",tipo:"number",valor:0,step:"50"},
+      {id:"pbBlocoH",label:"ALTURA do bloco ou pedestal   (0 = propor)",unidade:"mm",tipo:"number",valor:0,step:"50"},
       {id:"pbFiss",label:"Concreto FISSURADO para as cargas de serviço",tipo:"select",valor:"SIM",opcoes:[
         {v:"SIM",t:"Sim — hipótese conservadora do ACI, ψc = 1,00  (recomendado)"},
         {v:"NAO",t:"Não — concreto não fissurado, ψc = 1,25 (pré) ou 1,40 (pós)"}]},
@@ -25673,6 +25859,14 @@ function gerarRelatorio(){
       var yR=Math.min(250,((doc.lastAutoTable&&doc.lastAutoTable.finalY)?doc.lastAutoTable.finalY:yT+20)+5);
       doc.setDrawColor(200,212,228); doc.setLineWidth(0.3); doc.line(XL,yR,XR,yR);
       var li=yR+4;
+      nt(XL,li,"BLOCO "+(G.blocoProposto?"PROPOSTO pela calculadora":"informado")+": "+
+         G.blX.toFixed(0)+" x "+G.blY.toFixed(0)+" mm em planta x "+G.blH.toFixed(0)+" mm de altura"+
+         (G.blocoProposto?("  -  e o menor bloco que faz o concreto passar em todos os estados-limites; teto da busca em ca = 1,5.hef = "+
+            (1.5*G.hef).toFixed(0)+" mm e A2/A1 = 4"+(G.blocoBasta?"":"  (!) NEM o bloco maximo util resolve")):"")+
+         ".  ca1 = "+G.ca1.toFixed(0)+" mm, ca2 = "+G.ca2.toFixed(0)+" mm.",
+         G.blocoBasta?20:150,G.blocoBasta?60:60,G.blocoBasta?100:45,5.4); li+=3.5;
+      nt(XL,li,"Atencao: pedestal maior resolve o chumbador e ENGROSSA a placa. Na grande excentricidade a tensao e fixada em sigma_c,Rd; "+
+         "mais confinamento sobe sigma_c,Rd, o bloco comprimido encurta e o momento no balanco sobe junto.",120,130,150,5.4); li+=3.5;
       nt(XL,li,"NBR 8800:2024 6.6.5 e 6.7, ACI 318:2025 cap. 17, NBR 6118:2023 e AISC Design Guide 1 (2024).  sigma_c,Rd = 0,85.fck/gc.raiz(A2/A1) <= 1,7.fck/gc"+
          (G.capAtiva?"  (teto ativo)":"")+".  Balancos m = "+G.mB.toFixed(1).replace(".",",")+
          " mm e n = "+G.nB.toFixed(1).replace(".",",")+" mm.",120,130,150,5.4); li+=3.5;
