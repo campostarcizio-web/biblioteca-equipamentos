@@ -1143,6 +1143,7 @@ const ICON_POR_ID={
   "tanque-lama-espessada":ICON_TANQUE_AG,
   "tanque-filtrado":ICON_TANQUE_P
 };
+const ICON_PLACABASE='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M19 3 v21 M29 3 v21"/><path d="M19 24 h10" stroke-width="1.4"/><path d="M6 24 h36 v5 H6 Z" fill="currentColor" fill-opacity="0.14"/><path d="M4 31 h40 v13 H4 Z" stroke-width="1.8"/><path d="M12 19 v19 M36 19 v19" stroke-width="1.8"/><path d="M9 38 h6 M33 38 h6" stroke-width="2.6"/></svg>';
 const ICON_POR_CALC={
   screw_conveyor:ICON_SCREW, belt_conveyor:ICON_BELT, flexowell:ICON_FLEX,
   arraste_tubular:ICON_TUBE, elevador_canecas:ICON_BUCKET,
@@ -1161,7 +1162,8 @@ const ICON_POR_CALC={
   parafuso_resistencia:ICON_PARAFUSO, chapa_tracionada:ICON_CHAPATRAC,
   alavanca_tracao:ICON_ALAVANCA, excentrica_corte:ICON_EXCENTRICA,
   solda_filete_chanfro:ICON_SOLDA, gusset:ICON_GUSSET,
-  chapa_simples_pilar:ICON_SHEARTAB
+  chapa_simples_pilar:ICON_SHEARTAB,
+  placa_base:ICON_PLACABASE
 };
 function icon(e){
   if(!e) return ICON_GENERICO;
@@ -15354,6 +15356,1405 @@ function chapaSimplesCroqui(G){
   return D;
 }
 
+/* ============================================================================
+   PLACA DE BASE DE PILAR  —  aço, concreto e chumbadores
+   ----------------------------------------------------------------------------
+   A ligação onde o aço entrega a carga ao concreto. Três materiais em série e
+   um erro recorrente: dimensionar a placa com a combinação de máxima
+   compressão e esquecer que quem puxa o chumbador é a OUTRA combinação, a de
+   mínima compressão com máximo momento. Por isso esta calculadora recebe duas
+   combinações e roda as duas em tudo, dizendo qual governa cada verificação.
+
+   Cobertura:
+     · pressão de contato no concreto, com A2/A1 pelo bloco           NBR 8800 6.6.5
+     · excentricidade crítica, pequena e grande excentricidade,
+       em compressão E em tração                                      aula / AISC DG1
+     · flexão da placa pelos balanços m e n e pela tração nos
+       chumbadores, espessura necessária                              AISC DG1 cap. 3
+     · chumbador: escoamento e ruptura do aço                         NBR 8800 6.7.2
+     · chumbador no concreto, por DUAS vias em paralelo:
+         - disposições da Tabela 18 da NBR 8800:2024, que dispensam
+           os estados-limites do concreto quando atendidas
+         - ACI 318:2025 completo: cone de concreto com todos os ψ,
+           arrancamento, ruptura lateral e pryout
+     · cortante: atrito, barra de cisalhamento e chumbador com flexão NBR 8800 6.7.2.2/4/5
+     · flexão oblíqua pelo método aproximado com envoltória           AISC DG1 p. 48
+     · parte civil: bloco mínimo, armadura mínima, ancoragem reta e
+       com gancho, armadura suplementar de cone e de fendilhamento    NBR 6118 / ASCE
+
+   CONVENÇÃO DE SINAL, que vale para o arquivo inteiro:
+     N > 0  COMPRESSÃO        N < 0  TRAÇÃO (arrancamento)
+     Mx     momento que flexiona a placa ao longo de lx (eixo de maior inércia)
+     My     momento que flexiona a placa ao longo de ly (eixo de menor inércia)
+     lx     dimensão da placa paralela à ALTURA d do pilar
+     ly     dimensão da placa paralela à LARGURA bf do pilar
+
+   Unidades internas: kN e cm. A entrada é em kN, kNm e mm; a conversão é
+   feita uma vez, logo na leitura, e nunca mais.
+   ========================================================================== */
+
+var PB_GA1=1.10, PB_GA2=1.35, PB_GC=1.40, PB_GS=1.15;
+
+/* --------------------------------------------------------------- materiais */
+var PB_ACO=[
+ {v:"A36",    t:"ASTM A36 / MR250",         fy:25.0, fu:40.0},
+ {v:"A572G42",t:"ASTM A572 Gr.42",          fy:29.0, fu:41.5},
+ {v:"A572G50",t:"ASTM A572 Gr.50 / AR350",  fy:34.5, fu:45.0},
+ {v:"A588",   t:"ASTM A588 / AR350 COR",    fy:34.5, fu:45.0},
+ {v:"A992",   t:"ASTM A992",                fy:34.5, fu:45.0},
+ {v:"OUTRO",  t:"informado",                fy:null, fu:null}
+];
+function pbAco(v){ for(var i=0;i<PB_ACO.length;i++) if(PB_ACO[i].v===v) return PB_ACO[i]; return PB_ACO[0]; }
+
+/* Chumbadores — a aula lista só estes dois, e a Tabela 18 da NBR 8800 só vale
+   para o A36. O A588 aparece com fu 480 MPa na aula de bases.              */
+var PB_ACOCH=[
+ {v:"A36", t:"ASTM A36",  fy:25.0, fu:40.0},
+ {v:"A588",t:"ASTM A588", fy:34.5, fu:48.0},
+ {v:"OUTRO",t:"informado",fy:null, fu:null}
+];
+function pbAcoCh(v){ for(var i=0;i<PB_ACOCH.length;i++) if(PB_ACOCH[i].v===v) return PB_ACOCH[i]; return PB_ACOCH[0]; }
+
+/* Tabela 18 da NBR 8800:2024 — disposições construtivas de bases de pilares.
+   db em mm; a1, a2, a3, h1, h2, r1, r2, df, ta, lado, en e Nbmin em mm;
+   fckmin em MPa; arm = diâmetro/espaçamento da armadura vertical do bloco.
+   Vale SOMENTE para chumbador ASTM A36, arruela especial com fy 345 MPa e
+   quatro a oito chumbadores — a calculadora checa isso antes de aplicar.  */
+var PB_TAB18=[
+ {pol:'3/4"',  db:19.05, a1:40,  a2:80,  a3:120, h1:450, h2:150, r1:175, r2:50,  df:33, ta:6.3,  lado:50,  en:40, fck:20, Nb:800,  arm:"10 c/12,5"},
+ {pol:'7/8"',  db:22.23, a1:45,  a2:90,  a3:140, h1:465, h2:200, r1:225, r2:50,  df:40, ta:6.3,  lado:65,  en:50, fck:20, Nb:800,  arm:"10 c/10"},
+ {pol:'1"',    db:25.40, a1:50,  a2:100, a3:160, h1:465, h2:200, r1:225, r2:50,  df:45, ta:8.0,  lado:75,  en:60, fck:25, Nb:800,  arm:"12,5 c/12,5"},
+ {pol:'1 1/4"',db:31.75, a1:65,  a2:130, a3:190, h1:525, h2:225, r1:250, r2:60,  df:50, ta:9.5,  lado:75,  en:60, fck:25, Nb:900,  arm:"12,5 c/10"},
+ {pol:'1 1/2"',db:38.10, a1:80,  a2:160, a3:230, h1:610, h2:250, r1:275, r2:70,  df:60, ta:9.5,  lado:90,  en:70, fck:25, Nb:1200, arm:"16 c/15"},
+ {pol:'1 3/4"',db:44.45, a1:90,  a2:180, a3:270, h1:700, h2:300, r1:325, r2:70,  df:70, ta:12.5, lado:100, en:80, fck:25, Nb:1300, arm:"16 c/12,5"},
+ {pol:'2"',    db:50.80, a1:100, a2:200, a3:300, h1:850, h2:350, r1:375, r2:100, df:80, ta:16.0, lado:125, en:90, fck:30, Nb:1300, arm:"16 c/10"}
+];
+function pbT18(db){
+  var i,melhor=null,dd=1e9;
+  for(i=0;i<PB_TAB18.length;i++){ var d=Math.abs(PB_TAB18[i].db-db);
+    if(d<dd){ dd=d; melhor=PB_TAB18[i]; } }
+  return (dd<=0.30)?melhor:null;     /* só casa se for de fato uma bitola da tabela */
+}
+
+/* Área líquida de contato da porca sextavada pesada, em cm2 (Fakury p. 358 e
+   a mesma tabela usada pelo ACI como Abrg).                                */
+var PB_ABRG=[
+ {db:19.05, A:5.88}, {db:22.23, A:7.67},  {db:25.40, A:9.69},
+ {db:31.75, A:14.43},{db:38.10, A:20.11}, {db:44.45, A:26.74}, {db:50.80, A:34.29}
+];
+function pbAbrg(db){
+  var i,melhor=null,dd=1e9;
+  for(i=0;i<PB_ABRG.length;i++){ var d=Math.abs(PB_ABRG[i].db-db);
+    if(d<dd){ dd=d; melhor=PB_ABRG[i]; } }
+  if(dd<=0.30) return melhor.A;
+  /* fora da tabela: a área líquida de uma porca pesada é da ordem de 1,8·Ag.
+     É aproximação, e a saída diz isso.                                     */
+  return 1.8*Math.PI*Math.pow(db/10,2)/4;
+}
+
+/* Comprimento de ancoragem básico, NBR 6118:2023, barra lisa e boa aderência,
+   em cm. Tabelas da aula de Bases de Pilares. Colunas: C20 C25 C30 C35 C40. */
+var PB_FCKS=[20,25,30,35,40];
+var PB_LB={
+ A36:{ 12.70:[62,54,48,43,39], 15.88:[78,67,60,54,49], 19.05:[94,81,71,65,59],
+       22.23:[109,94,83,75,69], 25.40:[125,108,95,86,79], 31.75:[156,135,119,108,98],
+       38.10:[200,172,152,137,126], 44.45:[250,215,191,172,157] },
+ A588:{12.70:[86,74,66,59,54], 15.88:[108,93,82,74,68], 19.05:[129,111,99,89,81],
+       22.23:[151,130,115,104,95], 25.40:[172,149,132,119,109], 31.75:[215,186,164,148,136],
+       38.10:[275,237,210,190,173], 44.45:[345,297,263,237,217] }
+};
+var PB_LBG={
+ A36:{ 12.70:[44,38,33,30,28], 15.88:[55,47,42,38,34], 19.05:[66,57,50,45,41],
+       22.23:[77,66,58,53,48], 25.40:[87,75,67,60,55], 31.75:[109,94,83,75,69],
+       38.10:[140,120,107,96,88], 44.45:[175,151,133,120,110] },
+ A588:{12.70:[60,52,46,42,38], 15.88:[75,65,58,52,48], 19.05:[90,78,69,62,57],
+       22.23:[106,91,81,73,67], 25.40:[121,104,92,83,76], 31.75:[151,130,115,104,95],
+       38.10:[193,166,147,133,121], 44.45:[241,208,184,166,152] }
+};
+/* Interpola linearmente em fck e escolhe a bitola tabelada mais próxima.
+   Fora de C20..C40 a tabela não se estende: devolve null e a saída avisa. */
+function pbLb(tab,aco,db,fck){
+  var T=tab[(aco==="A588")?"A588":"A36"]; if(!T) return null;
+  var ks=Object.keys(T).map(parseFloat).sort(function(a,b){return a-b;});
+  var k=null,dd=1e9,i;
+  for(i=0;i<ks.length;i++){ var d=Math.abs(ks[i]-db); if(d<dd){dd=d;k=ks[i];} }
+  if(k===null||dd>0.40) return null;
+  var v=T[k.toFixed(2)]||T[String(k)]; if(!v) return null;
+  if(fck<=PB_FCKS[0]) return v[0];
+  if(fck>=PB_FCKS[PB_FCKS.length-1]) return v[v.length-1];
+  for(i=1;i<PB_FCKS.length;i++) if(fck<=PB_FCKS[i]){
+    var t=(fck-PB_FCKS[i-1])/(PB_FCKS[i]-PB_FCKS[i-1]);
+    return v[i-1]+t*(v[i]-v[i-1]);
+  }
+  return v[v.length-1];
+}
+
+/* Bitolas de chumbador, em mm. */
+var PB_DB=[19.05,22.23,25.40,31.75,38.10,44.45,50.80];
+var PB_DBPOL={19.05:'3/4"',22.23:'7/8"',25.40:'1"',31.75:'1 1/4"',
+              38.10:'1 1/2"',44.45:'1 3/4"',50.80:'2"'};
+/* Espessuras comerciais de chapa, em mm. */
+var PB_ESP=[12.50,16.00,19.00,22.40,25.00,31.50,37.50,50.00,63.00,75.00];
+
+/* ============================================================================
+   NÚCLEO:  distribuição de tensões sob a placa para UM eixo de flexão.
+   ----------------------------------------------------------------------------
+   Entra N (kN, + compressão), M (kN·cm, sempre ≥ 0 — o sinal é absorvido pela
+   simetria), H (cm, dimensão da placa na direção da flexão), B (cm, a outra),
+   a (cm, distância do CG dos chumbadores tracionados ao centro da placa) e
+   σR (kN/cm², tensão resistente do concreto).
+
+   Devolve y (comprimento do bloco comprimido), σ (tensão de contato atuante) e
+   ΣFt (soma das forças de tração nos chumbadores).
+
+   A FORMA UNIFICADA: a aula apresenta compressão e tração como dois casos de
+   grande excentricidade com fórmulas diferentes — N(e+a) para compressão e
+   N(e−a) para tração. Como e = M/N e, na tração, N entra como módulo, os dois
+   produtos valem o MESMO M + N·a com a convenção de sinal acima. Uma fórmula
+   só cobre os dois, e some o 0·∞ que aparece quando N → 0 com momento puro.
+   O validador refaz os dois ramos separados, para provar que a unificação não
+   introduziu erro.
+   ========================================================================== */
+function pbDistrib(N,M,H,B,a,sR){
+  var R={N:N,M:M,H:H,B:B,a:a,sR:sR,caso:"",y:0,sig:0,SFt:0,ecrit:null,e:null,
+         ok:true,msg:"",areaInsuf:false,semSolucao:false};
+  if(!(H>0&&B>0&&sR>0)){ R.ok=false; R.semSolucao=true; R.msg="geometria ou resistência nula"; return R; }
+
+  /* ---- tração centrada ou quase: não há contato, o binário é só de chumbador */
+  if(N<0){
+    var Nt=-N;
+    R.e=(Nt>1e-9)?(M/Nt):Infinity;
+    if(a>0 && R.e<=a+1e-9){
+      R.caso="tração, pequena excentricidade";
+      R.y=0; R.sig=0;
+      /* ΣFte = (Nt/2)(1 + e/a), e com e = M/Nt isso é Nt/2 + M/(2a) — escrito
+         assim para não dividir por Nt quando ele for zero.                 */
+      R.SFt=Nt/2 + M/(2*a);
+      return R;
+    }
+  } else {
+    R.e=(N>1e-9)?(M/N):Infinity;
+    /* contato pleno possível? Se nem com e = 0 a placa cabe, o problema é de
+       ÁREA e nenhuma redistribuição resolve.                               */
+    var sPleno=N/(B*H);
+    if(sPleno>sR+1e-12){
+      R.caso="área insuficiente"; R.areaInsuf=true; R.ok=false;
+      R.y=H; R.sig=sPleno; R.SFt=0;
+      R.msg="mesmo com contato pleno a tensão passa de σc,Rd";
+      return R;
+    }
+    R.ecrit=0.5*(H - N/(B*sR));
+    if(R.e<=R.ecrit+1e-12){
+      R.caso="compressão, pequena excentricidade";
+      R.y=H-2*R.e; R.sig=N/(B*R.y); R.SFt=0;
+      return R;
+    }
+  }
+
+  /* ---- grande excentricidade, os dois sinais pela mesma equação ---------- */
+  R.caso=(N<0)?"tração, grande excentricidade":"compressão, grande excentricidade";
+  var p=a+H/2;
+  var disc=p*p - 2*(M + N*a)/(B*sR);
+  if(disc<0){
+    R.ok=false; R.semSolucao=true; R.y=NaN; R.sig=sR; R.SFt=NaN;
+    R.msg="Δ < 0 — não há equilíbrio possível: aumentar a placa ou σc,Rd";
+    return R;
+  }
+  /* A quadrática tem DUAS raízes e nem sempre a menor é a física. A condição
+     que escolhe é ΣFt ≥ 0: o chumbador tracionado só puxa, não empurra. Como
+     ΣFt = y·B·σR − N, isso exige y ≥ u = N/(B·σR), o comprimento de bloco que
+     sozinho equilibraria a normal.
+       · u ≤ p  → a raiz menor já satisfaz, e é a que se liga continuamente ao
+                  regime de pequena excentricidade;
+       · u > p  → a menor cai ABAIXO de u e daria ΣFt negativo: um equilíbrio
+                  de momentos que fecha, mas com os chumbadores comprimidos.
+                  A física é a raiz maior.
+     Pegar sempre a menor passa despercebido no caso comum e só erra quando a
+     placa está perto do limite de contato — justamente onde alguém está
+     apertando o dimensionamento. Foi o teste de continuidade em e_crit que
+     achou: o salto em y não encolhia quando a perturbação encolhia.          */
+  var raiz=Math.sqrt(disc);
+  var u=(N>0)?N/(B*sR):0;
+  R.y=((p-raiz)>=u-1e-9)?(p-raiz):(p+raiz);
+  R.sig=sR;
+  R.SFt=R.y*B*sR - N;
+  if(!(R.y>0&&R.y<H+1e-9)){
+    R.ok=false; R.msg="y = "+R.y.toFixed(2)+" cm fora do intervalo 0 < y < H";
+  }
+  if(R.SFt<0) R.SFt=0;
+  return R;
+}
+
+/* Momento resistente da base em torno de um eixo, para um dado N — obtido por
+   bisseção sobre M até a tração no chumbador alcançar FtRd ou o equilíbrio
+   deixar de existir. É o que alimenta a envoltória da flexão oblíqua.     */
+function pbMrd(N,H,B,a,sR,FtRdTot){
+  var lo=0, hi=Math.max(1,Math.abs(N)*H+4*FtRdTot*Math.max(a,H));
+  function viavel(M){
+    var d=pbDistrib(N,M,H,B,a,sR);
+    if(!d.ok) return false;
+    return d.SFt<=FtRdTot+1e-9;
+  }
+  if(!viavel(0)) return 0;
+  if(viavel(hi)) return hi;
+  for(var i=0;i<80;i++){ var md=(lo+hi)/2; if(viavel(md)) lo=md; else hi=md; }
+  return lo;
+}
+
+/* ==========================================================================
+   A CALCULADORA
+   ========================================================================== */
+function placaBaseCalc(){
+
+  /* ===================== 1. ENTRADAS ===================== */
+  var N1=num("pbN1"), Mx1=num("pbMx1"), My1=num("pbMy1"), V1=num("pbV1");
+  var usa2=(selv("pbComb2","SIM")==="SIM");
+  var N2=num("pbN2"), Mx2=num("pbMx2"), My2=num("pbMy2"), V2=num("pbV2");
+
+  var tipo=selv("pbTipo","I");
+  var d=num("pbD"), bf=num("pbBf"), tf=num("pbTf"), tw=num("pbTw");
+  var aPil=selv("pbAcoPil","A572G50"), APIL=pbAco(aPil);
+
+  var aPl=selv("pbAcoPl","A36"), APL=pbAco(aPl);
+  var fyPlIn=num("pbFyPl");
+  var lxIn=num("pbLx"), lyIn=num("pbLy"), tpIn=num("pbTp");
+
+  var fck=num("pbFck");
+  var blX=num("pbBlocoX"), blY=num("pbBlocoY"), blH=num("pbBlocoH");
+  var fiss=(selv("pbFiss","SIM")==="SIM");
+  var hGr=num("pbGrauteH");
+
+  var aChV=selv("pbAcoCh","A36"), ACH=pbAcoCh(aChV);
+  var fyChIn=num("pbFyCh"), fuChIn=num("pbFuCh");
+  var nb=parseInt(selv("pbNb","4"),10);
+  var dbV=selv("pbDb","AUTO");
+  var axIn=num("pbAx"), ayIn=num("pbAy"), hefIn=num("pbHef");
+  var ancor=selv("pbAncor","PORCA");
+  var pre=(selv("pbPre","PRE")==="PRE");
+  var cat=parseInt(selv("pbCat","1"),10);
+  var ca1In=num("pbCa1"), ca2In=num("pbCa2");
+  var armSup=(selv("pbArmSup","NAO")==="SIM");
+  var taIn=num("pbTa");
+
+  var mecV=selv("pbMecV","ATRITO");
+  var mu=num("pbMu");
+  var bcH=num("pbBarraH"), bcB=num("pbBarraB"), bcT=num("pbBarraT");
+
+  var alfa=parseFloat(selv("pbAlfa","1.0"));
+
+  if(!(nb===4||nb===6||nb===8)) nb=4;
+  if(!usa2){ N2=N1; Mx2=Mx1; My2=My1; V2=V1; }
+
+  if(!reqOK([{id:"pbN1",v:N1,min:-1e6,max:1e6},{id:"pbMx1",v:Mx1,min:-1e6,max:1e6},
+             {id:"pbMy1",v:My1,min:-1e6,max:1e6},{id:"pbV1",v:V1,min:-1e6,max:1e6},
+             {id:"pbN2",v:N2,min:-1e6,max:1e6},{id:"pbMx2",v:Mx2,min:-1e6,max:1e6},
+             {id:"pbMy2",v:My2,min:-1e6,max:1e6},{id:"pbV2",v:V2,min:-1e6,max:1e6},
+             {id:"pbD",v:d,gt:0,lt:5000},{id:"pbBf",v:bf,gt:0,lt:5000},
+             {id:"pbTf",v:tf,gt:0,lt:500},{id:"pbTw",v:tw,gt:0,lt:500},
+             {id:"pbFck",v:fck,gt:0,lt:120},{id:"pbGrauteH",v:hGr,min:0,max:300},
+             {id:"pbBlocoH",v:blH,gt:0,lt:20000},{id:"pbMu",v:mu,gt:0,lt:2}])) return null;
+
+  var fyPl=(aPl==="OUTRO")?fyPlIn:APL.fy;
+  if(aPl==="OUTRO"&&!reqOK([{id:"pbFyPl",v:fyPlIn,gt:0,lt:200}])) return null;
+  var fyCh=(aChV==="OUTRO")?fyChIn:ACH.fy, fuCh=(aChV==="OUTRO")?fuChIn:ACH.fu;
+  if(aChV==="OUTRO"&&!reqOK([{id:"pbFyCh",v:fyChIn,gt:0,lt:200},
+                             {id:"pbFuCh",v:fuChIn,gt:fyChIn-1e-9,lt:250}])) return null;
+  if(mecV==="BARRA"&&!reqOK([{id:"pbBarraH",v:bcH,gt:0,lt:2000},
+                             {id:"pbBarraB",v:bcB,gt:0,lt:5000},
+                             {id:"pbBarraT",v:bcT,gt:0,lt:500}])) return null;
+
+  /* --- para cm e kN·cm. Os momentos entram em kNm e viram kN·cm (×100).   */
+  var dcm=d/10, bfcm=bf/10, tfcm=tf/10, twcm=tw/10;
+  var fckc=fck/10;                       /* kN/cm2 */
+  var COMB=[{nome:"C1",N:N1,Mx:Math.abs(Mx1)*100,My:Math.abs(My1)*100,V:Math.abs(V1)},
+            {nome:"C2",N:N2,Mx:Math.abs(Mx2)*100,My:Math.abs(My2)*100,V:Math.abs(V2)}];
+  if(!usa2) COMB=[COMB[0]];
+
+  /* ===================== 2. BITOLA DO CHUMBADOR ===================== */
+  /* Pré-escolha: se o usuário deixou AUTO, começa na 3/4" (a preferida pelo
+     AISC DG 1) e sobe até o aço do chumbador passar na maior tração das
+     combinações. A tração ainda não é conhecida aqui, então o AUTO é
+     resolvido por iteração: roda tudo com a bitola candidata e, se o aço
+     reprovar, sobe. Como a tração depende POUCO da bitola (só pelo braço a,
+     e só quando a é AUTO), duas ou três passadas bastam; o laço abaixo faz
+     até sete, uma por bitola.                                             */
+  var dbCand=(dbV==="AUTO")?PB_DB.slice():[parseFloat(dbV)];
+  var R=null, autoFalhou=false, ic;
+  for(ic=0;ic<dbCand.length;ic++){
+    R=pbRodar(dbCand[ic]);
+    if(R&&R.okAco) break;
+  }
+  if(R&&!R.okAco&&dbV==="AUTO") autoFalhou=true;
+  if(!R) return null;
+
+  /* ------------------------------------------------------------------ */
+  function pbRodar(db){
+    var dbcm=db/10;
+    var T18=pbT18(db);
+    var Ag=Math.PI*dbcm*dbcm/4;                 /* cm2, área bruta */
+    var Ae=0.75*Ag;                             /* área efetiva da rosca */
+
+    /* --- a1: distância do centro do furo à borda da placa. Da Tabela 18
+       quando a bitola é tabelada; senão o mínimo de Fakury, 2db.        */
+    var a1=(T18?T18.a1:Math.max(2*db,1.5*db+12.5))/10;      /* cm */
+    var ta=(taIn>0?taIn:(T18?T18.ta:Math.max(6.3,db/3)))/10; /* cm, arruela */
+
+    /* --- dimensões da placa: 0 = deixar a calculadora propor -------------- */
+    /* Proposta: parte do contorno do pilar + 2·a1 em cada direção e cresce
+       até a área bastar para a máxima compressão com A2/A1 = 1, e até a
+       grande excentricidade ter solução. É proposta, não otimização.      */
+    var lx,ly,proposto=false;
+    if(lxIn>0&&lyIn>0){ lx=lxIn/10; ly=lyIn/10; }
+    else{
+      proposto=true;
+      var sR0=Math.min(0.85*fckc/PB_GC, 1.7*fckc/PB_GC);
+      var Nmax=0,k;
+      for(k=0;k<COMB.length;k++) Nmax=Math.max(Nmax,COMB[k].N);
+      var Anec=(sR0>0)?Nmax/sR0:0;
+      /* Mínimo geométrico: o contorno do pilar, mais meia arruela de folga de
+         cada lado para a porca não encostar na mesa, mais a1 até a borda.
+         Crescer além disso aumenta o braço a (bom, alivia o chumbador) mas
+         também o balanço m e n (ruim, engrossa a placa) — por isso o ponto
+         de partida é o mínimo, e o laço só cresce o que o equilíbrio pedir. */
+      var folga=(T18?T18.lado:2.5*db)/10/2;      /* cm, meia arruela */
+      lx=dcm+2*folga+2*a1;
+      ly=bfcm+2*folga+2*a1;
+      /* cresce proporcionalmente até cobrir a área e o momento */
+      for(k=0;k<400;k++){
+        var okA=(lx*ly>=Anec*1.0);
+        var okM=true,q;
+        for(q=0;q<COMB.length;q++){
+          var aT=lx/2-a1, aTy=ly/2-a1;
+          var dx=pbDistrib(COMB[q].N,COMB[q].Mx,lx,ly,aT,sR0);
+          var dy=pbDistrib(COMB[q].N,COMB[q].My,ly,lx,aTy,sR0);
+          if(!dx.ok||!dy.ok){ okM=false; break; }
+        }
+        if(okA&&okM) break;
+        lx+=1.0; ly+=1.0;
+      }
+      lx=Math.ceil(lx/2.5)*2.5; ly=Math.ceil(ly/2.5)*2.5;   /* múltiplo de 25 mm */
+      if(lxIn>0) lx=lxIn/10;
+      if(lyIn>0) ly=lyIn/10;
+    }
+
+    /* --- braços dos chumbadores ------------------------------------------ */
+    var ax=(axIn>0)?(axIn/10):(lx/2-a1);
+    var ay=(ayIn>0)?(ayIn/10):(ly/2-a1);
+    var axOK=(ax>0), ayOK=(ay>0);
+    if(!axOK) ax=Math.max(lx/2-a1,0.5);
+    if(!ayOK) ay=Math.max(ly/2-a1,0.5);
+
+    /* --- embutimento e distâncias de borda ------------------------------- */
+    var hef=(hefIn>0)?(hefIn/10):(12*dbcm);      /* cm */
+    var blXc=(blX>0)?blX/10:0, blYc=(blY>0)?blY/10:0, blHc=blH/10;
+    /* distância do chumbador à borda do bloco: metade da sobra entre o bloco
+       e a linha de chumbadores. Sem bloco informado, usa o mínimo do ASCE. */
+    var ca1=(ca1In>0)?ca1In/10:((blXc>0)?Math.max(blXc/2-ax,0.1):Math.max(4*dbcm,11.43));
+    var ca2=(ca2In>0)?ca2In/10:((blYc>0)?Math.max(blYc/2-ay,0.1):Math.max(4*dbcm,11.43));
+    var caMin=Math.min(ca1,ca2);
+
+    /* ===================== 3. TENSÃO RESISTENTE DO CONCRETO ============== */
+    /* A2 é a maior área homotética a A1, concêntrica, contida no bloco. O
+       fator de ampliação é o MENOR dos dois lados, porque a homotetia é
+       única: k = min(1 + 2·folgaX/lx , 1 + 2·folgaY/ly).                  */
+    var A1=lx*ly, k2=1, A2=A1, temBloco=(blXc>0&&blYc>0);
+    if(temBloco){
+      var fx=(blXc-lx)/2, fy2=(blYc-ly)/2;
+      if(fx<0||fy2<0) k2=1;
+      else k2=Math.min(1+2*fx/lx, 1+2*fy2/ly);
+      if(k2<1) k2=1;
+      A2=k2*k2*A1;
+    }
+    var sRdLivre=0.85*fckc/PB_GC*k2;
+    var sRdCap=1.7*fckc/PB_GC;
+    var sR=Math.min(sRdLivre,sRdCap);
+    var capAtiva=(sRdLivre>sRdCap+1e-12);
+
+    /* ===================== 4. DISTRIBUIÇÃO POR COMBINAÇÃO =============== */
+    var DIS=[],q2;
+    for(q2=0;q2<COMB.length;q2++){
+      var C=COMB[q2];
+      var Dx=pbDistrib(C.N,C.Mx,lx,ly,ax,sR);
+      var Dy=pbDistrib(C.N,C.My,ly,lx,ay,sR);
+      DIS.push({c:C,x:Dx,y:Dy});
+    }
+
+    /* ===================== 5. FLEXÃO DA PLACA ===================== */
+    /* Balanços. O 0,95d e o 0,80bf do perfil I vêm do AISC DG 1; o tubular
+       retangular usa 0,95 nas duas e o circular 0,80 nas duas.          */
+    var mB,nB;
+    if(tipo==="TUBRET"){ mB=(lx-0.95*dcm)/2; nB=(ly-0.95*bfcm)/2; }
+    else if(tipo==="TUBCIRC"){ mB=(lx-0.80*dcm)/2; nB=(ly-0.80*dcm)/2; }
+    else { mB=(lx-0.95*dcm)/2; nB=(ly-0.80*bfcm)/2; }
+    var lmax=Math.max(mB,nB);
+
+    /* Momento por COMPRESSÃO, por combinação. Quando o bloco comprimido y é
+       mais curto que o balanço, o balanço não está todo carregado e o
+       momento cai: σ·y·(m − y/2) em vez de σ·m²/2 (AISC DG 1, B.4).     */
+    function momComp(D,bal,outro){
+      if(!(D.sig>0)) return 0;
+      var mOutro=D.sig*outro*outro/2;
+      var mEste=(D.y>=bal)? D.sig*bal*bal/2 : D.sig*D.y*(bal-D.y/2);
+      if(mEste<0) mEste=0;
+      return Math.max(mOutro,mEste);
+    }
+    /* Momento por TRAÇÃO nos chumbadores: a força do grupo tracionado
+       flexiona o balanço entre o chumbador e a face do pilar, espalhada na
+       largura efetiva leq (dispersão a 45° a partir dos chumbadores).   */
+    var nt=nb/2;                                  /* chumbadores tracionados */
+    function momTrac(SFt,aBr,faceMeia,larg){
+      if(!(SFt>0)) return {M:0,lt:0,leq:0};
+      var lt=aBr-faceMeia;
+      if(lt<0.1) lt=0.1;                          /* chumbador entre as mesas */
+      var leq=Math.min(nb*dbcm/2+lt, larg);
+      return {M:SFt*lt/leq, lt:lt, leq:leq};
+    }
+    var MplMax=0, MplQuem="", MTR=[];
+    for(q2=0;q2<DIS.length;q2++){
+      var Dd=DIS[q2];
+      var mcx=momComp(Dd.x,mB,nB), mcy=momComp(Dd.y,nB,mB);
+      var mtx=momTrac(Dd.x.SFt,ax,dcm/2,ly);
+      var mty=momTrac(Dd.y.SFt,ay,bfcm/2,lx);
+      Dd.Mcx=mcx; Dd.Mcy=mcy; Dd.Mtx=mtx; Dd.Mty=mty;
+      var cands=[[mcx,Dd.c.nome+" compressão eixo x"],[mcy,Dd.c.nome+" compressão eixo y"],
+                 [mtx.M,Dd.c.nome+" tração eixo x"],[mty.M,Dd.c.nome+" tração eixo y"]];
+      for(var z=0;z<cands.length;z++) if(cands[z][0]>MplMax){ MplMax=cands[z][0]; MplQuem=cands[z][1]; }
+      MTR.push({x:mtx,y:mty});
+    }
+    var tpNec=Math.sqrt(4*PB_GA1*MplMax/fyPl)*10;          /* mm */
+    /* mínimos de prática: 19 mm em base engastada, 16 mm em rotulada leve.
+       Engastada aqui quer dizer: há momento ou há tração no chumbador.   */
+    var temMom=false,temTrac=false;
+    for(q2=0;q2<DIS.length;q2++){
+      if(DIS[q2].c.Mx>1e-9||DIS[q2].c.My>1e-9) temMom=true;
+      if(DIS[q2].x.SFt>1e-9||DIS[q2].y.SFt>1e-9) temTrac=true;
+    }
+    var tpMinPrat=(temMom||temTrac)?19.0:16.0;
+    /* a barra de cisalhamento exige placa ao menos tão espessa quanto ela */
+    var tpMinBarra=(mecV==="BARRA")?bcT:0;
+    var tpReq=Math.max(tpNec,tpMinPrat,tpMinBarra);
+    var tpAdot=null,iz;
+    for(iz=0;iz<PB_ESP.length;iz++) if(PB_ESP[iz]>=tpReq-1e-9){ tpAdot=PB_ESP[iz]; break; }
+    var tp=(tpIn>0)?tpIn:(tpAdot!==null?tpAdot:tpReq);
+    var tpcm=tp/10;
+    var okTp=(tp>=tpReq-1e-9);
+    var tpProposto=(tpIn<=0);
+
+    return pbMontar({db:db,dbcm:dbcm,T18:T18,Ag:Ag,Ae:Ae,a1:a1,ta:ta,
+      lx:lx,ly:ly,proposto:proposto,ax:ax,ay:ay,axOK:axOK,ayOK:ayOK,
+      hef:hef,blXc:blXc,blYc:blYc,blHc:blHc,temBloco:temBloco,
+      ca1:ca1,ca2:ca2,caMin:caMin,A1:A1,A2:A2,k2:k2,sR:sR,capAtiva:capAtiva,
+      sRdLivre:sRdLivre,sRdCap:sRdCap,DIS:DIS,mB:mB,nB:nB,lmax:lmax,
+      MplMax:MplMax,MplQuem:MplQuem,tpNec:tpNec,tpMinPrat:tpMinPrat,
+      tpMinBarra:tpMinBarra,tpReq:tpReq,tpAdot:tpAdot,tp:tp,tpcm:tpcm,
+      okTp:okTp,tpProposto:tpProposto,nt:nt,temMom:temMom,temTrac:temTrac,
+      fyPl:fyPl,fyCh:fyCh,fuCh:fuCh,dcm:dcm,bfcm:bfcm,tfcm:tfcm,twcm:twcm,
+      fckc:fckc});
+  }
+
+  /* ======================================================================
+     A PARTE QUE DEPENDE DA BITOLA: chumbador, cortante, flexão oblíqua e
+     a parte civil. Recebe tudo o que pbRodar já resolveu.
+     ====================================================================== */
+  function pbMontar(S){
+    var nt=S.nt, dbcm=S.dbcm, db=S.db;
+
+    /* ============ 6. CHUMBADOR — O AÇO ============ */
+    var FtEsc=S.Ag*S.fyCh/PB_GA1;
+    var FtRup=S.Ae*S.fuCh/PB_GA2;
+    var FtAco=Math.min(FtEsc,FtRup);
+    var govAco=(FtEsc<=FtRup)?"escoamento da seção bruta":"ruptura da seção líquida";
+    /* cortante no aço, pela formulação de Araújo et al. adotada na aula */
+    var FvAco=0.40*Math.PI*dbcm*dbcm/4*S.fuCh/PB_GA2;
+
+    /* tração solicitante por chumbador, pior combinação e pior eixo */
+    var FtSd=0, FtQuem="—", SFtMax=0, i;
+    for(i=0;i<S.DIS.length;i++){
+      var D=S.DIS[i];
+      var cands=[[D.x.SFt,D.c.nome+" · eixo x"],[D.y.SFt,D.c.nome+" · eixo y"]];
+      for(var j=0;j<2;j++) if(cands[j][0]>SFtMax){ SFtMax=cands[j][0]; FtQuem=cands[j][1]; }
+    }
+    FtSd=SFtMax/nt;
+    var rAco=(FtAco>0)?FtSd/FtAco:0;
+    var okAco=(rAco<=1.0);
+
+    /* cortante solicitante por chumbador */
+    var VSdMax=0, VQuem="—";
+    for(i=0;i<S.DIS.length;i++) if(S.DIS[i].c.V>VSdMax){ VSdMax=S.DIS[i].c.V; VQuem=S.DIS[i].c.nome; }
+    var FvSd=VSdMax/nb;
+
+    /* ============ 7. VIA A — DISPOSIÇÕES DA NBR 8800, TABELA 18 ========= */
+    /* Atendidas todas, a norma dispensa os estados-limites do concreto.    */
+    var T=S.T18, T18it=[], T18ok=true;
+    function t18(rot,val,crit,ok){ T18it.push({rot:rot,val:val,crit:crit,ok:ok}); if(!ok) T18ok=false; }
+    t18("Aço do chumbador",(aChV==="A36")?"ASTM A36":(aChV==="OUTRO"?"informado":ACH.t),
+        "a Tabela 18 só vale para A36",(aChV==="A36"));
+    t18("Número de chumbadores",String(nb),"4 ≤ nb ≤ 8",(nb>=4&&nb<=8));
+    t18("Bitola",(T?T.pol:(db.toFixed(2)+" mm")),"tem de ser uma bitola da Tabela 18",!!T);
+    if(T){
+      t18("fck do bloco",fck.toFixed(0)+" MPa","≥ "+T.fck+" MPa (fck,mín da tabela)",(fck>=T.fck-1e-9));
+      t18("Espessura da arruela especial",(S.ta*10).toFixed(1)+" mm","≥ "+T.ta.toFixed(1)+" mm",(S.ta*10>=T.ta-1e-9));
+      t18("a1 — furo à borda da placa",(S.a1*10).toFixed(0)+" mm","≥ "+T.a1+" mm",(S.a1*10>=T.a1-1e-9));
+      t18("h1 — altura do bloco",(S.blHc*10).toFixed(0)+" mm","≥ "+T.h1+" mm",(S.blHc*10>=T.h1-1e-9));
+      var NbNec=Math.max(T.Nb, S.lx*10+2*(T.a3-T.a1));
+      var BbNec=S.ly*10+2*(T.a3-T.a1);
+      t18("Nb — bloco na direção x",(S.blXc>0?(S.blXc*10).toFixed(0)+" mm":"não informado"),
+          "≥ máx("+T.Nb+" ; lx + 2(a3−a1) = "+NbNec.toFixed(0)+") mm",(S.blXc>0&&S.blXc*10>=NbNec-1e-9));
+      t18("Bb — bloco na direção y",(S.blYc>0?(S.blYc*10).toFixed(0)+" mm":"não informado"),
+          "≥ ly + 2(a3−a1) = "+BbNec.toFixed(0)+" mm",(S.blYc>0&&S.blYc*10>=BbNec-1e-9));
+      var daMax=(T.h1-0.5*(T.r2+db))/2;
+      t18("da — chumbador à armadura vertical","a detalhar","≤ (h1 − 0,5(r2+db))/2 = "+daMax.toFixed(0)+
+          " mm, senão recalcular a armadura mínima",true);
+      t18("Armadura vertical mínima do bloco","Ø "+T.arm,"mínimo da Tabela 18 (NBR 6118 pode pedir mais)",true);
+    }
+    t18("Graute","≥ 2·fck = "+(2*fck).toFixed(0)+" MPa","NBR 8800 6.7.1.5.d",true);
+
+    /* ============ 8. VIA B — ACI 318:2025, ANCORAGEM CURTA ============== */
+    /* Tudo em N, mm e MPa; converte para kN no fim.                        */
+    var hefmm=S.hef*10, ca1mm=S.ca1*10, ca2mm=S.ca2*10, hamm=S.blHc*10;
+    var Abrg=pbAbrg(db), Abrgmm=Abrg*100;            /* cm2 e mm2 */
+    var s1=(nt>1)?(2*S.ay*10/(nt-1)):0;              /* mm, espaçamento na linha */
+    var phiT=(nb>=4)?0.75:0.65;                      /* concreto, com redundância */
+    var phiV=0.75;
+    var psiA_T=pre?(armSup?1.00:0.95):([null,
+                   (armSup?1.00:0.85),(armSup?0.85:0.75),(armSup?0.75:0.60)][cat]||0.75);
+    var psiA_V=pre?(armSup?1.00:0.95):(armSup?1.00:0.95);
+
+    /* -- cone de concreto -- */
+    var ANco=9*hefmm*hefmm;
+    var ext1=Math.min(ca1mm,1.5*hefmm)+1.5*hefmm;
+    var ext2=2*Math.min(ca2mm,1.5*hefmm)+(nt-1)*Math.min(s1,3*hefmm);
+    var ANc=Math.min(ext1*ext2, nt*ANco);
+    var psiEdN=(S.caMin*10>=1.5*hefmm)?1.0:(0.7+0.3*(S.caMin*10)/(1.5*hefmm));
+    var psiCN=fiss?1.00:(pre?1.25:1.40);
+    var psiCpN=pre?1.0:((S.caMin*10>=4*hefmm)?1.0:Math.max(Math.min(S.caMin*10,4*hefmm)/(4*hefmm),
+                        1.5*hefmm/(4*hefmm)));
+    var psiEcN=1.0;    /* resultante no centróide do grupo tracionado */
+    /* ψcm,N: só com binário tração-compressão, tracionados longe da borda e
+       razão compressão/tração acima de 0,8. z é o braço do binário.        */
+    var psiCmN=1.0, zBin=null;
+    var Dgov=null;
+    for(i=0;i<S.DIS.length;i++){
+      var Dq=S.DIS[i];
+      if(Dq.x.SFt>=SFtMax-1e-9&&SFtMax>0) Dgov=Dq.x;
+      if(Dq.y.SFt>=SFtMax-1e-9&&SFtMax>0&&!Dgov) Dgov=Dq.y;
+    }
+    if(Dgov&&Dgov.SFt>0&&Dgov.y>0){
+      var Fc=Dgov.y*Dgov.B*Dgov.sR;
+      zBin=Dgov.a+(Dgov.H/2-Dgov.y/2);
+      if(ca1mm>=1.5*hefmm && Fc/Dgov.SFt>0.8) psiCmN=Math.max(2-zBin*10/(1.5*hefmm),1.0);
+    }
+    var kc=pre?10.04:7.11;
+    var Nb_=kc*Math.sqrt(fck)*Math.pow(hefmm,1.5);                 /* N */
+    var NbAlt=null;
+    if(pre&&ancor==="PORCA"&&hefmm>=279&&hefmm<=635){
+      NbAlt=3.9*Math.sqrt(fck)*Math.pow(hefmm,5/3);
+      if(NbAlt>Nb_) Nb_=NbAlt;
+    }
+    var Ncbg=phiT*(ANc/ANco)*psiA_T*psiEcN*psiEdN*psiCN*psiCpN*psiCmN*Nb_/1000;  /* kN, grupo */
+    var rCone=(Ncbg>0)?SFtMax/Ncbg:0;
+    var okCone=(rCone<=1.0);
+
+    /* -- arrancamento (pullout), por chumbador -- */
+    var psiCP=fiss?1.0:1.4;
+    var Npn;
+    if(ancor==="GANCHO"){
+      var eh=Math.max(3*db,Math.min(4.5*db,4*db));       /* mm, dentro da faixa */
+      Npn=phiT*psiA_T*psiCP*0.9*eh*db*fck/1000;          /* kN */
+    } else {
+      Npn=phiT*psiA_T*psiCP*8*Abrgmm*fck/1000;           /* kN */
+    }
+    var rPull=(Npn>0)?FtSd/Npn:0;
+    var okPull=(rPull<=1.0);
+
+    /* -- ruptura lateral do concreto, só se ca1 < 0,4·hef -- */
+    var Nsb=null, rSb=0, okSb=true, sbAplica=(ca1mm<0.4*hefmm&&ancor!=="GANCHO");
+    if(sbAplica){
+      var base=13.28*ca1mm*Math.sqrt(Abrgmm)*Math.sqrt(fck);       /* N */
+      if(ca2mm<3*ca1mm){
+        var rz=Math.min(Math.max(ca2mm/ca1mm,1.0),3.0);
+        base=base*(1+rz)/4;
+      }
+      var sGrp=(nt>1)?s1:0;
+      if(nt>1&&sGrp<6*ca1mm) Nsb=phiT*(1+sGrp/(6*ca1mm))*psiA_T*base/1000;
+      else Nsb=phiT*psiA_T*base/1000*nt;
+      rSb=(Nsb>0)?SFtMax/Nsb:0; okSb=(rSb<=1.0);
+    }
+
+    /* -- cortante: ruptura na borda de concreto -- */
+    var le=Math.min(hefmm,8*db);
+    var Vb=Math.min(0.5812*Math.pow(le/db,0.2)*Math.sqrt(db)*Math.sqrt(fck)*Math.pow(ca1mm,1.5),
+                    3.765*Math.sqrt(fck)*Math.pow(ca1mm,1.5));     /* N */
+    var AVco=4.5*ca1mm*ca1mm;
+    var prof=Math.min(1.5*ca1mm, hamm>0?hamm:1.5*ca1mm);
+    var largV=2*Math.min(ca2mm,1.5*ca1mm)+(nt-1)*Math.min(s1,3*ca1mm);
+    var AVc=Math.min(prof*largV, nt*AVco);
+    var psiEdV=(ca2mm>=1.5*ca1mm)?1.0:(0.7+0.3*ca2mm/(1.5*ca1mm));
+    var psiCV=fiss?(armSup?1.2:1.0):1.4;
+    var psiHV=(hamm>0&&hamm<1.5*ca1mm)?Math.max(Math.sqrt(1.5*ca1mm/hamm),1.0):1.0;
+    var Vcbg=phiV*(AVc/AVco)*psiA_V*psiEdV*psiCV*psiHV*Vb/1000;    /* kN, grupo */
+    /* pryout */
+    var kcp=(hefmm>=63.5)?2.0:1.0;
+    var Vcp=kcp*Ncbg;
+    var VconcRd=Math.min(Vcbg,Vcp);
+    var govVconc=(Vcbg<=Vcp)?"ruptura na borda":"pryout";
+
+    /* -- esforços combinados no concreto, ACI 17.8 -- */
+    var NconcRd=Math.min(Ncbg, Npn*nt, sbAplica?Nsb:Infinity);
+    var govNconc=(NconcRd===Ncbg)?"cone de concreto":((NconcRd===Npn*nt)?"arrancamento":"ruptura lateral");
+    var intConc=(NconcRd>0&&VconcRd>0)
+      ? Math.pow(SFtMax/NconcRd,5/3)+Math.pow(VSdMax/VconcRd,5/3) : 0;
+    var okIntConc=(intConc<=1.0);
+    var intAco=(FtAco>0&&FvAco>0)
+      ? Math.pow(FtSd/FtAco,2)+Math.pow(FvSd/FvAco,2) : 0;
+    var okIntAco=(intAco<=1.0);
+
+    /* ============ 9. CORTANTE NA BASE ============ */
+    /* atrito — só existe com compressão na placa                            */
+    var tauRd=Math.min(0.2*S.fckc/PB_GC, 0.4);
+    var VatRd=0, VatMin=Infinity, VatQuem="", atritoTrac=false;
+    for(i=0;i<S.DIS.length;i++){
+      var Dx=S.DIS[i].x;
+      var Fci=(Dx.sig>0&&Dx.y>0)?Dx.sig*Dx.y*Dx.B:0;
+      var Vi=Math.min(mu*Fci/PB_GA2, tauRd*S.lx*S.ly);
+      if(Vi<VatMin){ VatMin=Vi; VatQuem=S.DIS[i].c.nome; }
+      /* a norma condiciona o atrito a haver compressão na placa. Com normal
+         líquida de tração ainda existe uma zona comprimida, e a fórmula
+         μ·σc,Sd·y·B a enxerga — mas contar com ela sob arrancamento é uma
+         aposta, e a saída tem de dizer isso em vez de passar batido.    */
+      if(S.DIS[i].c.N<0&&Fci>0) atritoTrac=true;
+    }
+    VatRd=isFinite(VatMin)?Math.max(VatMin,0):0;
+    var rAt=(VatRd>0)?VSdMax/VatRd:(VSdMax>0?Infinity:0);
+    var okAt=(rAt<=1.0);
+
+    /* barra de cisalhamento — dimensionada para a TOTALIDADE do cortante   */
+    var bcAplica=(mecV==="BARRA"), BC=null;
+    if(bcAplica){
+      var hcm=bcH/10, bcm=bcB/10, tcm=bcT/10;
+      var sRdBc=Math.min(0.85*S.fckc/PB_GC*2, 1.7*S.fckc/PB_GC);   /* A2/A1 = 4 */
+      var Abc=bcm*hcm;
+      var sBc=(Abc>0)?VSdMax/Abc:0;
+      var VbcRd=sRdBc*Abc;
+      var Vcis=0.60*S.fyPl*(bcm*tcm)/PB_GA1;
+      var Mbc=VSdMax*(hGr/10+hcm/2);
+      var Zbc=bcm*tcm*tcm/4;
+      var MbcRd=Zbc*S.fyPl/PB_GA1;
+      /* perna de filete nos dois lados da barra, no comprimento bcm */
+      var fwE70=48.5;
+      var kw=0.60*0.707*2*bcm*fwE70/1.35, kb=0.60*2*bcm*Math.min(S.fyPl,S.fyPl)/PB_GA1;
+      var permW=(kw>0)?VSdMax/kw*10:0, permB=(kb>0)?VSdMax/kb*10:0;
+      BC={h:bcH,b:bcB,t:bcT,Abc:Abc,sBc:sBc,sRdBc:sRdBc,VbcRd:VbcRd,
+          rBc:(VbcRd>0?VSdMax/VbcRd:0), Vcis:Vcis, rCis:(Vcis>0?VSdMax/Vcis:0),
+          Mbc:Mbc,MbcRd:MbcRd,rM:(MbcRd>0?Mbc/MbcRd:0),
+          perna:Math.max(permW,permB),
+          ok:(VbcRd>=VSdMax-1e-9&&Vcis>=VSdMax-1e-9&&MbcRd>=Mbc-1e-9)};
+    }
+
+    /* chumbador ao cortante — interação tração + flexão + corte, NBR 6.7.2.5 */
+    var alfaN=1.45*((S.tpcm+0.5*S.ta)/dbcm)*(S.fuCh/S.fyCh)*(PB_GA1/PB_GA2);
+    var T053=0.533*FtSd;
+    var radic=(1+alfaN*alfaN)*FvAco*FvAco - T053*T053;
+    var VchRd=(radic>0)?(1/(1+alfaN*alfaN))*(Math.sqrt(radic)-alfaN*T053):0;
+    if(VchRd<0) VchRd=0;
+    var VchTot=VchRd*nb;
+    var VesmRd=5*dbcm*dbcm*S.sR*nb;             /* esmagamento do concreto */
+    var VchGov=Math.min(VchTot,VesmRd,VconcRd);
+    var govVch=(VchGov===VchTot)?"interação no chumbador":
+               ((VchGov===VesmRd)?"esmagamento do concreto junto ao chumbador":govVconc+" (ACI)");
+    var rVch=(VchGov>0)?VSdMax/VchGov:(VSdMax>0?Infinity:0);
+    var okVch=(rVch<=1.0);
+
+    var Vmec,VmecRd,rV,okV,govV;
+    if(mecV==="ATRITO"){ Vmec="atrito placa–concreto"; VmecRd=VatRd; rV=rAt; okV=okAt; govV="μ·Fc/γa2 ou τc,Rd·A1"; }
+    else if(mecV==="BARRA"){ Vmec="barra de cisalhamento"; VmecRd=BC?Math.min(BC.VbcRd,BC.Vcis):0;
+                             rV=(VmecRd>0)?VSdMax/VmecRd:0; okV=(BC?BC.ok:false); govV="pressão no concreto e corte na barra"; }
+    else { Vmec="chumbadores"; VmecRd=VchGov; rV=rVch; okV=okVch; govV=govVch; }
+
+    /* ============ 10. FLEXÃO OBLÍQUA ============ */
+    var FtRdUn=Math.min(FtAco, T18ok?Infinity:(NconcRd/nt));
+    var FtRdTot=FtRdUn*nt;
+    var OBL=[];
+    for(i=0;i<S.DIS.length;i++){
+      var C=S.DIS[i].c;
+      var Mxx=pbMrd(C.N,S.lx,S.ly,S.ax,S.sR,FtRdTot);
+      var Myy=pbMrd(C.N,S.ly,S.lx,S.ay,S.sR,FtRdTot);
+      var rx=(Mxx>0)?C.Mx/Mxx:(C.Mx>0?Infinity:0);
+      var ry=(Myy>0)?C.My/Myy:(C.My>0?Infinity:0);
+      var r=Math.pow(rx,alfa)+Math.pow(ry,alfa);
+      OBL.push({nome:C.nome,N:C.N,Mx:C.Mx,My:C.My,Mxx:Mxx,Myy:Myy,rx:rx,ry:ry,r:r,ok:(r<=1.0)});
+    }
+    var rObl=0,oblQuem="";
+    for(i=0;i<OBL.length;i++) if(OBL[i].r>rObl){ rObl=OBL[i].r; oblQuem=OBL[i].nome; }
+    var okObl=(rObl<=1.0);
+
+    /* ============ 11. PARTE CIVIL ============ */
+    var lbReta=pbLb(PB_LB,aChV,db,fck);
+    var lbGancho=pbLb(PB_LBG,aChV,db,fck);
+    var hanMin=12*dbcm;
+    var okHan=(S.hef>=hanMin-1e-9);
+    /* CA-50: fyk = 500 MPa = 50 kN/cm², logo fyd = 50/1,15 = 43,48 kN/cm².
+       Dividir de novo por 10 daria 4,35 e multiplicaria a armadura por dez. */
+    var fydCA50=50/1.15;                         /* kN/cm2 */
+    /* armadura vertical suplementar quando o cone não passa */
+    var AstV=(!okCone)?(SFtMax/fydCA50):0;
+    var nBar125=(AstV>0)?Math.ceil(AstV/(Math.PI*1.25*1.25/4)):0;
+    var nBar160=(AstV>0)?Math.ceil(AstV/(Math.PI*1.60*1.60/4)):0;
+    /* armadura horizontal de fendilhamento / ruptura lateral */
+    var AstH=(sbAplica&&!okSb)?(0.25*SFtMax/fydCA50):0;
+    /* bloco mínimo */
+    var blocoNec=null;
+    if(T) blocoNec={N:Math.max(T.Nb,S.lx*10+2*(T.a3-T.a1)), B:S.ly*10+2*(T.a3-T.a1),
+                    A:Math.max(T.h1+150,Math.max(T.Nb,S.lx*10+2*(T.a3-T.a1)))};
+    /* ACI, geometria para evitar fendilhamento */
+    var sepMin=pre?(4*db):(6*db);
+    var sepReal=(nt>1)?s1:Infinity;
+    var okSep=(sepReal>=sepMin-1e-9);
+    var bordaMin=pre?Math.max(4*db,114.3):Math.max(6*db,114.3);
+    var okBorda=(S.caMin*10>=bordaMin-1e-9);
+
+    /* ============ 12. SOLDA PILAR–PLACA ============ */
+    var MmaxComb=0;
+    for(i=0;i<S.DIS.length;i++) MmaxComb=Math.max(MmaxComb,S.DIS[i].c.Mx);
+    var Ntmesa=(S.dcm-S.tfcm>0)?MmaxComb/(S.dcm-S.tfcm):0;
+    var LwMesa=2*S.bfcm;
+    var fwE=48.5;
+    var pW=(LwMesa>0)?Ntmesa/(0.60*0.707*LwMesa*fwE/1.35)*10:0;
+    var pB2=(LwMesa>0)?Ntmesa/(0.60*LwMesa*Math.min(S.fyPl,APIL.fy||S.fyPl)/PB_GA1)*10:0;
+    var pernaCalc=Math.max(pW,pB2);
+    var tFina=Math.min(S.tp,tf);
+    var pernaMin=(tFina<=6.35)?3:((tFina<=12.7)?5:((tFina<=19.0)?6:8));
+    var pernaNec=Math.max(pernaCalc,pernaMin);
+    var pernaFilete=(pernaNec<=19.0);
+
+    /* ============ veredito ============ */
+    var okPlaca=true, okConc=true;
+    for(i=0;i<S.DIS.length;i++){
+      if(!S.DIS[i].x.ok||!S.DIS[i].y.ok) okConc=false;
+    }
+    if(!S.okTp) okPlaca=false;
+    var okChum=okAco&&(T18ok||(okCone&&okPull&&okSb&&okIntConc));
+    var okTudo=okPlaca&&okConc&&okChum&&okV&&okObl&&okIntAco;
+
+    return {okAco:okAco,S:S,nt:nt,atritoTrac:atritoTrac,
+      FtEsc:FtEsc,FtRup:FtRup,FtAco:FtAco,govAco:govAco,FvAco:FvAco,
+      FtSd:FtSd,SFtMax:SFtMax,FtQuem:FtQuem,rAco:rAco,
+      VSdMax:VSdMax,VQuem:VQuem,FvSd:FvSd,
+      T18it:T18it,T18ok:T18ok,T:T,
+      ANc:ANc,ANco:ANco,psiEdN:psiEdN,psiCN:psiCN,psiCpN:psiCpN,psiCmN:psiCmN,psiA_T:psiA_T,
+      kc:kc,Nb_:Nb_,NbAlt:NbAlt,Ncbg:Ncbg,rCone:rCone,okCone:okCone,phiT:phiT,
+      Abrg:Abrg,Npn:Npn,rPull:rPull,okPull:okPull,psiCP:psiCP,
+      sbAplica:sbAplica,Nsb:Nsb,rSb:rSb,okSb:okSb,
+      Vb:Vb,AVc:AVc,AVco:AVco,psiEdV:psiEdV,psiCV:psiCV,psiHV:psiHV,Vcbg:Vcbg,
+      kcp:kcp,Vcp:Vcp,VconcRd:VconcRd,govVconc:govVconc,
+      NconcRd:NconcRd,govNconc:govNconc,intConc:intConc,okIntConc:okIntConc,
+      intAco:intAco,okIntAco:okIntAco,
+      tauRd:tauRd,VatRd:VatRd,rAt:rAt,okAt:okAt,VatQuem:VatQuem,
+      BC:BC,bcAplica:bcAplica,alfaN:alfaN,VchRd:VchRd,VchTot:VchTot,VesmRd:VesmRd,
+      VchGov:VchGov,govVch:govVch,rVch:rVch,okVch:okVch,
+      Vmec:Vmec,VmecRd:VmecRd,rV:rV,okV:okV,govV:govV,
+      OBL:OBL,rObl:rObl,oblQuem:oblQuem,okObl:okObl,alfa:alfa,FtRdUn:FtRdUn,FtRdTot:FtRdTot,
+      lbReta:lbReta,lbGancho:lbGancho,hanMin:hanMin,okHan:okHan,
+      AstV:AstV,nBar125:nBar125,nBar160:nBar160,AstH:AstH,blocoNec:blocoNec,
+      sepMin:sepMin,sepReal:sepReal,okSep:okSep,bordaMin:bordaMin,okBorda:okBorda,
+      Ntmesa:Ntmesa,pW:pW,pB2:pB2,pernaCalc:pernaCalc,pernaMin:pernaMin,
+      pernaNec:pernaNec,pernaFilete:pernaFilete,
+      okPlaca:okPlaca,okConc:okConc,okChum:okChum,okTudo:okTudo,
+      s1:s1,hefmm:hefmm,ca1mm:ca1mm,ca2mm:ca2mm,psiA_V:psiA_V,phiV:phiV};
+  }
+
+  /* ===================== 13. SAÍDA ===================== */
+  var S=R.S;
+  function vt(x,dd){
+    if(x===null||x===undefined||!isFinite(x)) return "—";
+    var s=x.toFixed(dd===undefined?2:dd),pt=s.split("."),ii=pt[0],sg="";
+    if(ii.charAt(0)==="-"){sg="-";ii=ii.slice(1);}
+    ii=ii.replace(/\B(?=(\d{3})+(?!\d))/g,".");
+    return sg+ii+(pt[1]?(","+pt[1]):"");
+  }
+  function st(ok){ return ok?"APROVADO":"REPROVADO"; }
+  function sn(x){ return (x<0?"tração ":"compressão ")+vt(Math.abs(x),1)+" kN"; }
+
+  var MEM=[];
+  MEM.push(["1","Geometria da placa",
+    (S.proposto?"proposta pela calculadora":"informada"),
+    "lx = "+vt(S.lx*10,0)+" mm   ·   ly = "+vt(S.ly*10,0)+" mm   ·   A1 = "+vt(S.A1,0)+" cm²",
+    "pilar "+vt(d,0)+" × "+vt(bf,0)+" mm","—"]);
+  MEM.push(["1","Tensão resistente do concreto",
+    "σc,Rd = 0,85·fck/γc·√(A2/A1) ≤ 1,7·fck/γc",
+    vt(S.sR,3)+" kN/cm²   =   "+vt(S.sR*10,2)+" MPa",
+    "fck "+vt(fck,0)+" MPa   ·   √(A2/A1) = "+vt(S.k2,3)+(S.capAtiva?"   (teto 1,7fck/γc ativo)":""),
+    "—"]);
+  for(var q=0;q<S.DIS.length;q++){
+    var Dq=S.DIS[q], nm=Dq.c.nome;
+    MEM.push(["2",nm+" — distribuição no eixo x",
+      Dq.x.caso+"   ·   e = "+(isFinite(Dq.x.e)?vt(Dq.x.e,2)+" cm":"momento puro")+
+      (Dq.x.ecrit!==null?("   ·   e,crít = "+vt(Dq.x.ecrit,2)+" cm"):""),
+      "y = "+vt(Dq.x.y,2)+" cm   ·   σc,Sd = "+vt(Dq.x.sig,3)+" kN/cm²   ·   ΣFt = "+vt(Dq.x.SFt,1)+" kN",
+      "N = "+sn(Dq.c.N)+"   ·   Mx = "+vt(Dq.c.Mx/100,1)+" kNm   ·   σc,Sd ≤ "+vt(S.sR,3),
+      Dq.x.ok?st(Dq.x.sig<=S.sR+1e-9):"REPROVADO"]);
+    MEM.push(["2",nm+" — distribuição no eixo y",
+      Dq.y.caso+"   ·   e = "+(isFinite(Dq.y.e)?vt(Dq.y.e,2)+" cm":"momento puro"),
+      "y = "+vt(Dq.y.y,2)+" cm   ·   σc,Sd = "+vt(Dq.y.sig,3)+" kN/cm²   ·   ΣFt = "+vt(Dq.y.SFt,1)+" kN",
+      "My = "+vt(Dq.c.My/100,1)+" kNm   ·   σc,Sd ≤ "+vt(S.sR,3),
+      Dq.y.ok?st(Dq.y.sig<=S.sR+1e-9):"REPROVADO"]);
+  }
+  MEM.push(["3","Balanços da placa","m = (lx − 0,95d)/2   ·   n = (ly − 0,80bf)/2",
+    "m = "+vt(S.mB*10,1)+" mm   ·   n = "+vt(S.nB*10,1)+" mm   ·   lmax = "+vt(S.lmax*10,1)+" mm",
+    "dimensionamento econômico quando m ≈ n",(S.mB>0&&S.nB>0)?"—":"REPROVADO"]);
+  MEM.push(["3","Momento de cálculo na placa","maior entre compressão e tração nos chumbadores",
+    vt(S.MplMax,2)+" kN·cm/cm","governa "+(S.MplQuem||"—"),"—"]);
+  MEM.push(["3","ESPESSURA DA PLACA","tp ≥ √(4·γa1·MSd/fy)",
+    "tp,nec = "+vt(S.tpNec,2)+" mm   →   adotada "+vt(S.tp,2)+" mm",
+    "≥ "+vt(S.tpMinPrat,0)+" mm de prática"+(S.tpMinBarra>0?("   ·   ≥ "+vt(S.tpMinBarra,1)+" mm da barra"):""),
+    st(S.okTp)]);
+  MEM.push(["4","Chumbador — aço","Ft,Rd = mín(Ag·fy/γa1 ; 0,75Ag·fu/γa2)",
+    vt(R.FtAco,2)+" kN por chumbador   (governa "+R.govAco+")",
+    "Ft,Sd = "+vt(R.FtSd,2)+" kN   ·   Ft,Sd/Ft,Rd = "+vt(R.rAco,3),st(R.okAco)]);
+  MEM.push(["5","Disposições da Tabela 18 da NBR 8800:2024",
+    "atendidas todas, os estados-limites do concreto ficam dispensados",
+    R.T18ok?"todas atendidas":"NÃO atendidas",
+    R.T18ok?"a verificação pelo ACI 318 passa a ser informativa"
+           :"é obrigatório verificar o concreto pelo ACI 318",
+    R.T18ok?"APROVADO":"VERIFICAR"]);
+  MEM.push(["6","ACI — cone de concreto","Ncbg,Rd = φ·(ANc/ANco)·ψa·ψec·ψed·ψc·ψcp·ψcm·Nb",
+    vt(R.Ncbg,1)+" kN no grupo","ΣFt = "+vt(R.SFtMax,1)+" kN   ·   r = "+vt(R.rCone,3),st(R.okCone)]);
+  MEM.push(["6","ACI — arrancamento","Npn,Rd = φ·ψa·ψc,P·8·Abrg·fck",
+    vt(R.Npn,1)+" kN por chumbador","Ft,Sd = "+vt(R.FtSd,1)+" kN   ·   r = "+vt(R.rPull,3),st(R.okPull)]);
+  if(R.sbAplica) MEM.push(["6","ACI — ruptura lateral do concreto","Nsb,Rd = φ·ψa·13,28·ca1·√Abrg·√fck",
+    vt(R.Nsb,1)+" kN","aplica porque ca1 < 0,4·hef   ·   r = "+vt(R.rSb,3),st(R.okSb)]);
+  MEM.push(["6","ACI — esforços combinados no concreto","(N/NRd)^(5/3) + (V/VRd)^(5/3) ≤ 1",
+    vt(R.intConc,3),"NRd = "+vt(R.NconcRd,1)+" kN ("+R.govNconc+")   ·   VRd = "+vt(R.VconcRd,1)+" kN",
+    st(R.okIntConc)]);
+  MEM.push(["7","CORTANTE — "+R.Vmec,R.govV,
+    "VRd = "+vt(R.VmecRd,1)+" kN","VSd = "+vt(R.VSdMax,1)+" kN ("+R.VQuem+")   ·   r = "+vt(R.rV,3),st(R.okV)]);
+  MEM.push(["8","Flexão oblíqua","(MSd,x/MRd,xx)^α + (MSd,y/MRd,yy)^α ≤ 1,0   com α = "+vt(alfa,1),
+    vt(R.rObl,3)+(R.oblQuem?("   ("+R.oblQuem+")"):""),"≤ 1,00",st(R.okObl)]);
+  MEM.push(["9","Embutimento","han ≥ 12·db",
+    vt(S.hef*10,0)+" mm","≥ "+vt(R.hanMin*10,0)+" mm",st(R.okHan)]);
+  MEM.push(["9","Distância à borda do concreto",(pre?"pré":"pós")+"-concretagem",
+    vt(S.caMin*10,0)+" mm","≥ "+vt(R.bordaMin,0)+" mm (ASCE/ACI)",st(R.okBorda)]);
+  if(R.sepReal!==Infinity) MEM.push(["9","Espaçamento entre chumbadores","fendilhamento, ACI 17.9",
+    vt(R.sepReal,0)+" mm","≥ "+vt(R.sepMin,0)+" mm",st(R.okSep)]);
+  MEM.push(["10","Solda pilar–placa","filete nas mesas, força de tração pela dispersão a 45°",
+    "perna ≥ "+vt(R.pernaNec,1)+" mm",
+    "Nt,mesa = "+vt(R.Ntmesa,1)+" kN   ·   mínima de norma "+vt(R.pernaMin,0)+" mm",
+    R.pernaFilete?"APROVADO":"VERIFICAR"]);
+
+  var nR=0,nV=0; MEM.forEach(function(m){ if(m[5]==="REPROVADO")nR++; else if(m[5]==="VERIFICAR")nV++; });
+
+  var OUT=[
+    {sec:"MEMORIAL DE CÁLCULO — entrada · equação · resultado · critério · status"},
+    {k:"VEREDITO",v:"PL "+vt(S.lx*10,0)+" × "+vt(S.ly*10,0)+" × "+vt(S.tp,1)+" mm"+
+       "   ·   "+nb+" chumbadores Ø "+(PB_DBPOL[S.db]||vt(S.db,2)+" mm")+
+       "   ·   "+(R.okTudo?"✓ aprovada":("⚠ "+nR+" verificação(ões) reprovada(s)")),hi:!R.okTudo}
+  ].concat(MEM.map(function(m){
+      var lb=({APROVADO:"✓ APROVADO",REPROVADO:"⚠ REPROVADO",VERIFICAR:"○ A VERIFICAR",
+               GOVERNA:"◄ GOVERNA","—":"—"})[m[5]];
+      if(lb===undefined) lb=m[5];
+      return {k:m[0]+".  "+m[1],v:m[3]+"   ‖   critério: "+m[4]+"   ‖   "+lb,hi:(m[5]==="REPROVADO")};
+  })).concat([
+    {sec:"1 — A RESPOSTA"},
+    {k:"PLACA",v:"PL "+vt(S.lx*10,0)+" × "+vt(S.ly*10,0)+" × "+vt(S.tp,1)+" mm em "+
+       (aPl==="OUTRO"?"aço informado":APL.t.replace(/ \/.*/,""))+
+       (S.proposto?"   —   dimensões em planta propostas pela calculadora":"")+
+       (S.tpProposto?"   —   espessura proposta":"")+
+       "   ‖   tp necessária "+vt(S.tpReq,2)+" mm"+(S.okTp?"":"   ⚠ A ESPESSURA INFORMADA NÃO ATENDE"),hi:true},
+    {k:"CHUMBADORES",v:nb+" × Ø "+(PB_DBPOL[S.db]||vt(S.db,2)+" mm")+" ("+vt(S.db,2)+
+       " mm) em "+(aChV==="OUTRO"?"aço informado":ACH.t)+
+       "   ·   embutimento hef = "+vt(S.hef*10,0)+" mm"+
+       "   ·   a1 = "+vt(S.a1*10,0)+" mm da borda   ·   braço a = "+vt(S.ax*10,0)+" mm (x) e "+
+       vt(S.ay*10,0)+" mm (y)"+
+       (autoFalhou?"   ⚠ NENHUMA BITOLA DA TABELA ATENDE À TRAÇÃO":""),hi:true},
+    {k:"Tração e cortante de projeto",v:"ΣFt = "+vt(R.SFtMax,1)+" kN no grupo, "+
+       vt(R.FtSd,1)+" kN por chumbador tracionado ("+R.nt+" de "+nb+"), vindos de "+R.FtQuem+
+       "   ·   VSd = "+vt(R.VSdMax,1)+" kN ("+R.VQuem+"), "+vt(R.FvSd,1)+" kN por chumbador"},
+
+    {sec:"2 — O CONCRETO SOB A PLACA"},
+    {k:"Tensão resistente",v:"σc,Rd = 0,85·fck/γc·√(A2/A1) = 0,85·"+vt(fck/10,2)+"/1,40·"+vt(S.k2,3)+
+       " = "+vt(S.sRdLivre,3)+" kN/cm²"+
+       (S.capAtiva?("   →   limitado pelo teto 1,7·fck/γc = "+vt(S.sRdCap,3)):"")+
+       "   →   σc,Rd = "+vt(S.sR,3)+" kN/cm² = "+vt(S.sR*10,2)+" MPa"+
+       (S.temBloco?("   ‖   bloco "+vt(S.blXc*10,0)+" × "+vt(S.blYc*10,0)+" mm dá A2/A1 = "+vt(S.k2*S.k2,2))
+                  :"   ‖   bloco não informado — A2/A1 = 1, que é a hipótese conservadora"),hi:false}
+  ]).concat(S.DIS.map(function(D){
+      var exx=isFinite(D.x.e)?("e = "+vt(D.x.e,2)+" cm"):"momento puro";
+      return {k:D.c.nome+"   ·   "+sn(D.c.N)+", Mx "+vt(D.c.Mx/100,1)+" kNm, My "+vt(D.c.My/100,1)+" kNm",
+        v:"EIXO X: "+D.x.caso+", "+exx+
+          (D.x.ecrit!==null?(" contra e,crít "+vt(D.x.ecrit,2)+" cm"):"")+
+          "   →   y = "+vt(D.x.y,2)+" cm, σc,Sd = "+vt(D.x.sig,3)+" kN/cm², ΣFt = "+vt(D.x.SFt,1)+" kN"+
+          (D.x.ok?"":("   ⚠ "+D.x.msg))+
+          "   ‖   EIXO Y: y = "+vt(D.y.y,2)+" cm, σc,Sd = "+vt(D.y.sig,3)+", ΣFt = "+vt(D.y.SFt,1)+" kN"+
+          (D.y.ok?"":("   ⚠ "+D.y.msg)),
+        hi:(!D.x.ok||!D.y.ok)};
+  })).concat([
+    {k:"Por que a excentricidade crítica importa",v:
+       "e,crít = ½·(H − N/(B·σc,Rd)) é a excentricidade em que o bloco comprimido encolhe até a tensão "+
+       "bater no limite do concreto. Abaixo dela a placa trabalha só em contato, y = H − 2e e nenhum chumbador é puxado. "+
+       "Acima dela o equilíbrio só fecha com tração nos chumbadores, e aí a tensão é FIXADA em σc,Rd — é a hipótese "+
+       "que torna o problema determinado, porque são três incógnitas (y, ΣFt, σc,Sd) para duas equações de equilíbrio."},
+    {k:"A mesma equação para compressão e para tração",v:
+       "A aula dá duas fórmulas de grande excentricidade, N(e+a) para compressão e N(e−a) para tração. "+
+       "Com a convenção N > 0 comprime e e = M/N, os dois produtos valem M + N·a, e uma equação só cobre os dois casos: "+
+       "y = (a + H/2) − √[(a + H/2)² − 2(M + N·a)/(B·σc,Rd)], ΣFt = y·B·σc,Rd − N. "+
+       "Escrita assim ela também não quebra no momento puro, quando N → 0 e a excentricidade vai a infinito."},
+
+    {sec:"3 — A ESPESSURA DA PLACA"},
+    {k:"Balanços",v:"m = (lx − 0,95d)/2 = "+vt(S.mB*10,1)+" mm   ·   n = (ly − 0,80bf)/2 = "+
+       vt(S.nB*10,1)+" mm   ·   lmax = "+vt(S.lmax*10,1)+" mm"+
+       ((Math.abs(S.mB-S.nB)/Math.max(S.mB,S.nB,1e-9)<0.15)
+         ? "   —   m ≈ n, que é o proporcionamento econômico."
+         : "   —   m e n bem diferentes: a placa está mais larga de um lado do que precisa. Equilibrar os dois reduz a espessura.")},
+    {k:"Momento e espessura",v:"MSd = "+vt(S.MplMax,2)+" kN·cm por cm de largura, governado por "+
+       (S.MplQuem||"—")+"   →   tp ≥ √(4·1,10·MSd/fy) = "+vt(S.tpNec,2)+" mm"+
+       "   ‖   mínimo de prática "+vt(S.tpMinPrat,0)+" mm ("+
+       ((S.temMom||S.temTrac)?"base engastada, AISC DG 1 p. 7":"base rotulada leve, Bellei p. 222")+")"+
+       (S.tpMinBarra>0?("   ‖   ≥ "+vt(S.tpMinBarra,1)+" mm, a espessura da barra de cisalhamento"):"")+
+       "   →   tp,req = "+vt(S.tpReq,2)+" mm   →   comercial "+
+       (S.tpAdot!==null?vt(S.tpAdot,2)+" mm":"acima de 75 mm"),hi:!S.okTp},
+    {k:(S.tpReq>50?"⚠ ":"")+"O preço da espessura",v:
+       (S.tpReq>50
+         ? ("Uma placa de "+vt(S.tpReq,0)+" mm é pesada, cara e acima de 50 mm ainda precisa ser usinada ou "+
+            "aplainada por pressão, com 6,3 a 12,5 mm de espessura extra para a usinagem (NBR 8800 12.2.1.8). "+
+            "Antes de aceitar, há três caminhos mais baratos: afastar os chumbadores do centro, porque o braço a "+
+            "entra direto na tração e hoje vale "+vt(S.ax*10,0)+" mm; aumentar o pedestal, que sobe σc,Rd pelo "+
+            "confinamento e encurta o balanço necessário; ou enrijecer a placa, que é o que o AISC DG 1 recomenda "+
+            "justamente para base de perfil grande com momento alto.")
+         : ("A espessura necessária é "+vt(S.tpReq,1)+" mm. Enquanto ela fica abaixo de 50 mm a placa não precisa "+
+            "ser usinada nem aplainada, o que mantém a fabricação simples."))
+      ,hi:(S.tpReq>50)},
+    {k:"Quando o bloco comprimido é mais curto que o balanço",v:
+       "O momento no balanço só vale σ·m²/2 se a pressão cobrir o balanço inteiro. Com y < m a carga acaba antes "+
+       "da ponta e o momento cai para σ·y·(m − y/2) — e aí quem passa a governar costuma ser o balanço da OUTRA direção, "+
+       "que continua todo carregado. A calculadora toma o maior dos dois (AISC DG 1, apêndice B.4)."},
+
+    {sec:"4 — CHUMBADORES: O AÇO"},
+    {k:"Resistência do aço",v:"Ag = "+vt(S.Ag,2)+" cm²   ·   escoamento Ag·fy/γa1 = "+vt(R.FtEsc,1)+
+       " kN   ·   ruptura 0,75·Ag·fu/γa2 = "+vt(R.FtRup,1)+" kN   →   Ft,Rd = "+vt(R.FtAco,1)+
+       " kN, governa a "+R.govAco+"   ‖   Ft,Sd/Ft,Rd = "+vt(R.rAco,3)+(R.okAco?"   ✓":"   ⚠"),hi:!R.okAco},
+    {k:"Cortante no aço",v:"Fv,Rd = 0,40·π·db²/4·fu/γa2 = "+vt(R.FvAco,1)+
+       " kN por chumbador   ·   Fv,Sd = "+vt(R.FvSd,1)+" kN"},
+    {k:"Interação no aço",v:"(Ft,Sd/Ft,Rd)² + (Fv,Sd/Fv,Rd)² = "+vt(R.intAco,3)+
+       (R.okIntAco?"   ✓":"   ⚠ NÃO PASSA"),hi:!R.okIntAco},
+
+    {sec:"5 — CHUMBADORES NO CONCRETO, VIA A: DISPOSIÇÕES DA NBR 8800"},
+    {k:(R.T18ok?"✓ ":"⚠ ")+"Tabela 18 — "+(R.T18ok?"todas as disposições atendidas":"há disposição não atendida"),
+      v:R.T18ok
+        ? ("Atendidas as disposições, a NBR 8800:2024 considera que o esmagamento junto à porca, a ruptura do cone "+
+           "e a ruptura lateral do concreto NÃO são violados, e dispensa o cálculo desses estados-limites. "+
+           "A verificação pelo ACI que vem a seguir fica como conferência independente.")
+        : ("Com disposição não atendida o atalho normativo cai e os estados-limites do concreto têm de ser "+
+           "verificados um a um — é o que a seção 6 faz pelo ACI 318. Corrigir as disposições costuma ser mais barato "+
+           "que engrossar a ancoragem."),hi:!R.T18ok}
+  ]).concat(R.T18it.map(function(x){
+      return {k:(x.ok?"✓ ":"⚠ ")+x.rot,v:x.val+"   ‖   "+x.crit,hi:!x.ok};
+  })).concat([
+    {sec:"6 — CHUMBADORES NO CONCRETO, VIA B: ACI 318:2025"},
+    {k:"Cone de concreto",v:"Nb = "+(R.kc===10.04?"10,04":"7,11")+"·√fck·hef^1,5 = "+vt(R.Nb_/1000,1)+" kN"+
+       (R.NbAlt?("   (usada a alternativa 3,9·√fck·hef^5/3 para chumbador com cabeça pré-concretado)"):"")+
+       "   ‖   ANc/ANco = "+vt(R.ANc/R.ANco,3)+"   ·   ψed = "+vt(R.psiEdN,3)+"   ·   ψc = "+vt(R.psiCN,2)+
+       "   ·   ψcp = "+vt(R.psiCpN,2)+"   ·   ψcm = "+vt(R.psiCmN,2)+"   ·   ψa = "+vt(R.psiA_T,2)+
+       "   ·   φ = "+vt(R.phiT,2)+
+       "   →   Ncbg,Rd = "+vt(R.Ncbg,1)+" kN   ‖   ΣFt/Ncbg = "+vt(R.rCone,3)+(R.okCone?"   ✓":"   ⚠ NÃO PASSA"),
+      hi:!R.okCone},
+    {k:"Arrancamento junto à porca",v:"Abrg = "+vt(R.Abrg,2)+" cm²   ·   ψc,P = "+vt(R.psiCP,2)+
+       "   →   Npn,Rd = "+vt(R.Npn,1)+" kN por chumbador   ‖   Ft,Sd/Npn = "+vt(R.rPull,3)+
+       (R.okPull?"   ✓":"   ⚠ NÃO PASSA"),hi:!R.okPull},
+    {k:(R.sbAplica?((R.okSb?"✓ ":"⚠ ")+"Ruptura lateral do concreto"):"Ruptura lateral do concreto — não aplica"),
+      v:R.sbAplica
+        ? ("ca1 = "+vt(S.ca1*10,0)+" mm é menor que 0,4·hef = "+vt(0.4*R.hefmm,0)+" mm, então o estado-limite existe. "+
+           "Nsb,Rd = "+vt(R.Nsb,1)+" kN   ‖   r = "+vt(R.rSb,3))
+        : ("ca1 = "+vt(S.ca1*10,0)+" mm ≥ 0,4·hef = "+vt(0.4*R.hefmm,0)+
+           " mm, ou a ancoragem é em gancho: o ACI não exige a verificação."),hi:(R.sbAplica&&!R.okSb)},
+    {k:"Cortante no concreto",v:"Vb = "+vt(R.Vb/1000,1)+" kN   ·   AVc/AVco = "+vt(R.AVc/R.AVco,3)+
+       "   ·   ψed,V = "+vt(R.psiEdV,3)+"   ·   ψc,V = "+vt(R.psiCV,2)+"   ·   ψh,V = "+vt(R.psiHV,3)+
+       "   →   ruptura na borda Vcbg,Rd = "+vt(R.Vcbg,1)+" kN   ·   pryout kcp·Ncbg = "+vt(R.Vcp,1)+
+       " kN   →   VRd = "+vt(R.VconcRd,1)+" kN, governa "+R.govVconc},
+    {k:"Esforços combinados no concreto",v:"(ΣFt/NRd)^(5/3) + (VSd/VRd)^(5/3) = ("+vt(R.SFtMax,1)+"/"+
+       vt(R.NconcRd,1)+")^(5/3) + ("+vt(R.VSdMax,1)+"/"+vt(R.VconcRd,1)+")^(5/3) = "+vt(R.intConc,3)+
+       (R.okIntConc?"   ✓":"   ⚠ NÃO PASSA")+"   ‖   NRd governado por "+R.govNconc,hi:!R.okIntConc},
+    {k:"⚠ O que o ACI não enxerga",v:
+       "O cone de concreto NÃO considera a armadura do bloco. Por causa das limitações geométricas, aumentar o "+
+       "embutimento nem sempre aumenta a resistência — quando as bordas cortam o cone, o ganho satura. "+
+       "Quando o cone não passa, os dois caminhos são aumentar o embutimento ou prever armadura (válido só para "+
+       "chumbador de pré-concretagem), e a armadura do próprio bloco serve se atender aos requisitos — não precisa somar.",
+      hi:!R.okCone},
+
+    {sec:"7 — CORTANTE NA BASE"},
+    {k:"Mecanismo adotado: "+R.Vmec,v:"VSd = "+vt(R.VSdMax,1)+" kN ("+R.VQuem+")   →   VRd = "+
+       vt(R.VmecRd,1)+" kN   ·   r = "+vt(R.rV,3)+(R.okV?"   ✓":"   ⚠ NÃO PASSA"),hi:!R.okV},
+    {k:"Atrito placa–concreto",v:"τc,Rd = 0,2·fck/γc = "+vt(R.tauRd,3)+" kN/cm² (teto 4 MPa)   ·   μ = "+
+       vt(mu,2)+"   →   VRd = mín(μ·Fc/γa2 ; τc,Rd·A1) = "+vt(R.VatRd,1)+" kN"+
+       (R.VatRd<=0?"   ⚠ sem compressão na placa o atrito não existe":"")+
+       "   ‖   r = "+vt(R.rAt,3)+"   ·   combinação crítica "+(R.VatQuem||"—")},
+    (R.atritoTrac
+      ? {k:"⚠ Atrito sob combinação de ARRANCAMENTO",v:
+         "A combinação crítica do atrito tem esforço normal líquido de TRAÇÃO. A fórmula μ·σc,Sd·y·B ainda devolve "+
+         "um valor, porque mesmo com tração líquida resta uma zona comprimida de y = "+
+         vt((function(){var m=1e9;S.DIS.forEach(function(D){if(D.c.N<0&&D.x.y>0)m=Math.min(m,D.x.y);});return isFinite(m)?m:0;})(),2)+
+         " cm sob a borda. Mas a NBR 8800 condiciona o atrito a haver compressão na placa, e contar com ele enquanto "+
+         "o pilar está sendo arrancado é uma aposta: basta a tração crescer um pouco para a zona comprimida sumir e "+
+         "o cortante ficar sem caminho. Com arrancamento, o mecanismo robusto é a BARRA DE CISALHAMENTO, "+
+         "que independe da compressão.",hi:true}
+      : {k:"Sobre o atrito",v:"O atrito só vale com a placa comprimida. Em estrutura sujeita a arrancamento é o "+
+         "primeiro mecanismo a desaparecer, e por isso a barra de cisalhamento costuma ser a escolha certa em pipe rack."}),
+    (R.bcAplica
+      ? {k:(R.BC.ok?"✓ ":"⚠ ")+"Barra de cisalhamento "+vt(R.BC.b,0)+" × "+vt(R.BC.h,0)+" × "+vt(R.BC.t,1)+" mm",
+         v:"pressão no concreto σ = V/Abc = "+vt(R.BC.sBc,3)+" ≤ σc,Rd(A2/A1=4) = "+vt(R.BC.sRdBc,3)+
+           " kN/cm²   →   Vbc,Rd = "+vt(R.BC.VbcRd,1)+" kN (r "+vt(R.BC.rBc,3)+")   ‖   corte na barra "+
+           vt(R.BC.Vcis,1)+" kN (r "+vt(R.BC.rCis,3)+")   ‖   flexão MSd = V·(hgraute + h/2) = "+
+           vt(R.BC.Mbc,1)+" ≤ "+vt(R.BC.MbcRd,1)+" kN·cm (r "+vt(R.BC.rM,3)+")   ‖   solda nos dois lados: perna ≥ "+
+           vt(R.BC.perna,1)+" mm   ‖   a barra é dimensionada para a TOTALIDADE do cortante, sem contar com o atrito",
+         hi:!R.BC.ok}
+      : {k:"Barra de cisalhamento",v:"não adotada. É o mecanismo mais confiável quando há arrancamento, "+
+           "porque independe da compressão na placa. Exige tp ≥ espessura da barra e furo de 25 mm em cada face "+
+           "para grauteamento, saída de ar e inspeção."}),
+    {k:"Chumbador ao cortante",v:"α = 1,45·((tp + 0,5ta)/db)·(fu/fy)·(γa1/γa2) = "+vt(R.alfaN,3)+
+       "   →   VRd por chumbador = "+vt(R.VchRd,1)+" kN (NBR 8800 6.7.2.5, com Ft,Sd = "+vt(R.FtSd,1)+" kN)"+
+       "   ·   total "+vt(R.VchTot,1)+" kN   ‖   esmagamento do concreto 5·db²·σc,Rd × "+nb+" = "+
+       vt(R.VesmRd,1)+" kN   ‖   concreto pelo ACI "+vt(R.VconcRd,1)+" kN   →   governa "+R.govVch+
+       "   ·   VRd = "+vt(R.VchGov,1)+" kN   ·   r = "+vt(R.rVch,3)},
+    {k:"⚠ A ressalva do AISC sobre chumbador ao cortante",v:
+       "\"O uso de chumbadores para transferir esforços cortantes deve ser cuidadosamente examinado por causa das "+
+       "várias premissas que precisam ser feitas\" (AISC DG 1, p. 33, 2024). O furo na placa é folgado de propósito, "+
+       "para a montagem; sem arruela soldada, nada garante que todos os chumbadores encostem ao mesmo tempo, "+
+       "e o que encostar primeiro leva tudo. Por isso a arruela tem de ser soldada à placa quando o chumbador "+
+       "resiste ao cortante — é a única exceção à regra de não soldar arruela."},
+
+    {sec:"8 — FLEXÃO OBLÍQUA  ·  α = "+vt(alfa,1)}
+  ]).concat(R.OBL.map(function(o){
+      return {k:o.nome+"   ·   "+sn(o.N),
+        v:"MRd,xx = "+vt(o.Mxx/100,1)+" kNm   ·   MRd,yy = "+vt(o.Myy/100,1)+" kNm   ‖   MSd,x/MRd,xx = "+
+          vt(o.rx,3)+"   ·   MSd,y/MRd,yy = "+vt(o.ry,3)+"   →   soma das potências = "+vt(o.r,3)+
+          (o.ok?"   ✓ dentro da envoltória":"   ⚠ FORA DA ENVOLTÓRIA"),hi:!o.ok};
+  })).concat([
+    {k:"Sobre o expoente α",v:
+       "α = 1,0 é a reta entre os dois momentos resistentes, e é a abordagem conservadora. "+
+       "α = 2,0 é o que Amaral (2014) e Fasaee et al. (2018) encontraram em simulação numérica validada "+
+       "experimentalmente, e o AISC DG 1 (p. 49, 2024) aceita quando NÃO há esforço normal de tração e o cortante "+
+       "é transmitido por atrito ou barra de cisalhamento. "+
+       ((alfa>1.5&&(function(){var t=false;S.DIS.forEach(function(D){if(D.c.N<0)t=true;});return t;})())
+         ? "⚠ Aqui há combinação com TRAÇÃO e α foi posto em 2,0 — fora da condição do DG 1. Reveja."
+         : ""),
+      hi:(alfa>1.5&&(function(){var t=false;S.DIS.forEach(function(D){if(D.c.N<0)t=true;});return t;})())},
+    {k:"Por que o momento resistente é obtido por iteração",v:
+       "MRd,xx não tem forma fechada: é o momento em que a tração no chumbador alcança Ft,Rd, e a tração sai de "+
+       "uma raiz quadrada. A calculadora acha o valor por bisseção sobre M, 80 passos, usando a mesma rotina de "+
+       "distribuição do resto do cálculo — então a envoltória é consistente com as verificações, não uma aproximação à parte."},
+
+    {sec:"9 — A PARTE CIVIL"},
+    {k:"Bloco / pedestal",v:(R.blocoNec
+       ? ("mínimos da Tabela 18 para Ø "+(R.T?R.T.pol:"—")+":   Nb ≥ "+vt(R.blocoNec.N,0)+" mm   ·   Bb ≥ "+
+          vt(R.blocoNec.B,0)+" mm   ·   Ab (altura) ≥ "+vt(R.blocoNec.A,0)+" mm"+
+          "   ‖   informado: "+(S.temBloco?(vt(S.blXc*10,0)+" × "+vt(S.blYc*10,0)):"planta não informada")+
+          " × "+vt(S.blHc*10,0)+" mm de altura")
+       : "bitola fora da Tabela 18 — dimensionar o bloco pela NBR 6118 sem o atalho da tabela"),
+      hi:(R.blocoNec&&(!S.temBloco||S.blXc*10<R.blocoNec.N-1e-9||S.blYc*10<R.blocoNec.B-1e-9))},
+    {k:"Armadura vertical mínima do bloco",v:(R.T?("Ø "+R.T.arm+" pela Tabela 18. A NBR 6118 pode pedir mais — "+
+       "este é piso, não dimensionamento. A distância entre eixos dos chumbadores e da armadura vertical não pode "+
+       "passar de (h1 − 0,5(r2 + db))/2 = "+vt((R.T.h1-0.5*(R.T.r2+S.db))/2,0)+" mm; passando, a armadura mínima "+
+       "tem de ser recalculada."):"—")},
+    {k:"Ancoragem do chumbador",v:(R.lbReta!==null
+       ? ("comprimento básico de ancoragem, barra lisa em boa aderência, aço "+(aChV==="A588"?"A588":"A36")+
+          " e fck "+vt(fck,0)+" MPa:   reta "+vt(R.lbReta,0)+" cm   ·   com gancho "+vt(R.lbGancho,0)+" cm"+
+          "   ‖   embutimento adotado "+vt(S.hef,0)+" cm"+
+          (S.hef>=R.lbReta?"   ✓ cobre a ancoragem reta"
+                          :(S.hef>=R.lbGancho?"   — cobre com gancho, não reta":"   ⚠ abaixo das duas")))
+       : "bitola ou fck fora das tabelas da NBR 6118 reproduzidas na aula (C20 a C40, 1/2\" a 1 3/4\") — calcular pela 9.4.2.4"),
+      hi:(R.lbReta!==null&&S.hef<R.lbGancho)},
+    {k:"Embutimento",v:"hef = "+vt(S.hef*10,0)+" mm   ·   mínimo 12·db = "+vt(R.hanMin*10,0)+" mm (ASCE 2013)"+
+       (R.okHan?"   ✓":"   ⚠ ABAIXO DO MÍNIMO"),hi:!R.okHan},
+    (R.AstV>0
+      ? {k:"⚠ Armadura suplementar para o cone de concreto",
+         v:"O cone não passa ("+vt(R.rCone,3)+"). Prevendo armadura — válido só para chumbador de pré-concretagem — "+
+           "a resistência passa a ser a da armadura: As = ΣFt/fyd = "+vt(R.SFtMax,1)+"/"+vt(50/1.15/10,2)+
+           " = "+vt(R.AstV,2)+" cm², ou seja "+R.nBar125+" barras Ø 12,5 mm ou "+R.nBar160+" barras Ø 16 mm, "+
+           "posicionadas a menos de hef/2 = "+vt(S.hef*10/2,0)+" mm do chumbador e ancoradas lb acima e abaixo do cone. "+
+           "Pode ser a própria armadura do bloco, se atender aos requisitos — não precisa somar. "+
+           "Ft,Rd = π·Ø·lb,disp·fbd/α, com α = 1,0 para ancoragem reta e 0,7 para gancho ou barra soldada.",hi:true}
+      : {k:"Armadura suplementar para o cone",v:"não é necessária: o cone passa com "+vt(R.rCone,3)+
+           " de aproveitamento."}),
+    (R.AstH>0
+      ? {k:"⚠ Armadura horizontal para a ruptura lateral",
+         v:"As,h ≈ "+vt(R.AstH,2)+" cm² por bielas e tirantes, o mais próximo possível da área de contato da porca. "+
+           "Pedestal pequeno: estribos; pedestal grande: armadura em espiral. Apenas os DOIS primeiros estribos "+
+           "horizontais são efetivos, com ganchos a 135° em posições alternadas (ASCE p. 50-59, 2013).",hi:true}
+      : {k:"Armadura horizontal de fendilhamento",v:"não exigida pelo cálculo. Em pedestal estreito vale prever "+
+           "estribos junto à porca de ancoragem mesmo assim — é barato e é o modo de ruptura mais frágil da lista."}),
+    {k:"Graute",v:"altura "+vt(hGr,0)+" mm"+((hGr>=25&&hGr<=50)?"   ✓ dentro de 25 a 50 mm":"   ⚠ fora da faixa usual de 25 a 50 mm")+
+       "   ·   resistência ≥ 2·fck = "+vt(2*fck,0)+" MPa (NBR 8800 6.7.1.5.d; a NBR 16239 aceita 1,5·fck)"+
+       "   ·   expansivo, não retrátil, grauteado ANTES da montagem do resto da estrutura"+
+       (S.lx*10>600||S.ly*10>600?"   ·   placa acima de 600 mm: prever furo de 50 a 75 mm para grauteamento":""),
+      hi:(hGr<25||hGr>50)},
+
+    {sec:"10 — SOLDA PILAR–PLACA"},
+    {k:"Perna necessária",v:"força de tração na mesa Nt = M/(d − tf) = "+vt(R.Ntmesa,1)+
+       " kN, distribuída em 2·bf = "+vt(2*S.bfcm*10,0)+" mm de cordão   ·   metal da solda (E70) exige "+
+       vt(R.pW,2)+" mm   ·   metal base exige "+vt(R.pB2,2)+" mm   ·   perna mínima da Tabela 11 pela parte "+
+       "menos espessa ("+vt(Math.min(S.tp,tf),2)+" mm) = "+vt(R.pernaMin,0)+" mm   →   perna ≥ "+
+       vt(R.pernaNec,1)+" mm"+(R.pernaFilete?"   ✓ filete resolve (AISC DG 1 aceita filete até 19 mm)"
+                                            :"   ⚠ acima de 19 mm: avaliar penetração total"),hi:!R.pernaFilete},
+    {k:"Detalhamento da solda (AISC DG 1, p. 54, 2024)",v:
+       "Em seções W, soldar apenas as bordas retas e evitar solda em todo o contorno: solda na espessura das mesas "+
+       "e nos raios de concordância é trabalhosa e colabora pouco. Para a maioria das W em compressão, filete com "+
+       "perna mínima nas faces externas das mesas já basta. A força de tração na solda é considerada a partir de "+
+       "um ângulo de dispersão de 45°, e o elemento do pilar que a recebe (mesa ou alma) também tem de ser verificado."},
+
+    {sec:"11 — O QUE ESTA CALCULADORA NÃO RESOLVE"},
+    {k:"⚠ O bloco como peça de concreto",v:
+       "A calculadora dá os mínimos da Tabela 18 e a armadura que falta para os estados-limites de ancoragem. "+
+       "Ela NÃO dimensiona o bloco nem o pedestal pela NBR 6118: flexão, cisalhamento, punção, bielas e tirantes, "+
+       "fissuração e a transição para a estaca ou sapata continuam sendo projeto de concreto."},
+    {k:"Enrijecedores e chapas de reforço na placa",v:
+       "Quando a espessura fica grande demais, o caminho é enrijecer em vez de engrossar. As tensões na placa "+
+       "enrijecida saem das tabelas de β de Roark (Young et al., 2012), que dependem da condição de contorno de "+
+       "cada painel — e essas condições são figuras no material de referência. Não estão implementadas aqui."},
+    {k:"Base embutida e flexão em torno do eixo de menor inércia como principal",v:
+       "Só a base EXPOSTA está coberta. E a recomendação da aula vale: evitar engastar no eixo de menor inércia. "+
+       "A flexão oblíqua aqui é o método aproximado por envoltória, não a solução exata com linha neutra inclinada."},
+    {k:"Fadiga, sismo e chumbador protendido",v:
+       "Nada aqui cobre fadiga nem carga cíclica contada. O ACI 318 declara explicitamente que seu capítulo 17 não "+
+       "se aplica a fadiga de alto ciclo nem a impacto. Chumbador protendido é raro e exige considerar a perda por "+
+       "fluência do concreto — não está tratado."},
+    {k:"Chumbador de pós-concretagem por adesão",v:
+       "O ACI exige que a resistência ao arrancamento de chumbador pós-instalado seja determinada EXPERIMENTALMENTE, "+
+       "pelo ensaio do fabricante. A opção de pós-concretagem aqui ajusta kc, ψa e os afastamentos, mas o "+
+       "arrancamento de ancoragem química tem de vir do catálogo, com o coeficiente γch da tabela de risco."}
+  ]);
+
+  OUT.geo={tipo:"placabase",
+    lx:S.lx*10,ly:S.ly*10,tp:S.tp,tpReq:S.tpReq,tpNec:S.tpNec,tpAdot:S.tpAdot,okTp:S.okTp,
+    tpProposto:S.tpProposto,proposto:S.proposto,tpMinPrat:S.tpMinPrat,
+    d:d,bf:bf,tf:tf,tw:tw,tipo2:tipo,acoPl:aPl,acoPlT:(aPl==="OUTRO"?"informado":APL.t),fyPl:S.fyPl,
+    fck:fck,sR:S.sR,sRdLivre:S.sRdLivre,sRdCap:S.sRdCap,k2:S.k2,A1:S.A1,A2:S.A2,
+    capAtiva:S.capAtiva,temBloco:S.temBloco,blX:S.blXc*10,blY:S.blYc*10,blH:S.blHc*10,
+    mB:S.mB*10,nB:S.nB*10,lmax:S.lmax*10,MplMax:S.MplMax,MplQuem:S.MplQuem,
+    nb:nb,nt:R.nt,db:S.db,dbPol:(PB_DBPOL[S.db]||""),acoCh:aChV,
+    acoChT:(aChV==="OUTRO"?"informado":ACH.t),fyCh:S.fyCh,fuCh:S.fuCh,
+    a1:S.a1*10,ax:S.ax*10,ay:S.ay*10,hef:S.hef*10,ca1:S.ca1*10,ca2:S.ca2*10,ta:S.ta*10,
+    ancor:ancor,pre:pre,cat:cat,fiss:fiss,armSup:armSup,hGr:hGr,
+    Ag:S.Ag,FtEsc:R.FtEsc,FtRup:R.FtRup,FtAco:R.FtAco,govAco:R.govAco,FvAco:R.FvAco,
+    FtSd:R.FtSd,SFtMax:R.SFtMax,FtQuem:R.FtQuem,rAco:R.rAco,okAco:R.okAco,
+    VSdMax:R.VSdMax,VQuem:R.VQuem,FvSd:R.FvSd,autoFalhou:autoFalhou,
+    T18ok:R.T18ok,T18it:R.T18it,
+    Ncbg:R.Ncbg,rCone:R.rCone,okCone:R.okCone,Npn:R.Npn,rPull:R.rPull,okPull:R.okPull,
+    sbAplica:R.sbAplica,Nsb:R.Nsb,rSb:R.rSb,okSb:R.okSb,
+    Vcbg:R.Vcbg,Vcp:R.Vcp,VconcRd:R.VconcRd,govVconc:R.govVconc,
+    NconcRd:R.NconcRd,govNconc:R.govNconc,intConc:R.intConc,okIntConc:R.okIntConc,
+    intAco:R.intAco,okIntAco:R.okIntAco,
+    mecV:mecV,Vmec:R.Vmec,VmecRd:R.VmecRd,rV:R.rV,okV:R.okV,govV:R.govV,
+    VatRd:R.VatRd,rAt:R.rAt,tauRd:R.tauRd,mu:mu,BC:R.BC,
+    alfaN:R.alfaN,VchRd:R.VchRd,VchTot:R.VchTot,VesmRd:R.VesmRd,VchGov:R.VchGov,
+    govVch:R.govVch,rVch:R.rVch,
+    OBL:R.OBL,rObl:R.rObl,oblQuem:R.oblQuem,okObl:R.okObl,alfa:alfa,
+    lbReta:R.lbReta,lbGancho:R.lbGancho,okHan:R.okHan,hanMin:R.hanMin*10,
+    AstV:R.AstV,nBar125:R.nBar125,nBar160:R.nBar160,AstH:R.AstH,blocoNec:R.blocoNec,
+    okSep:R.okSep,sepMin:R.sepMin,sepReal:R.sepReal,okBorda:R.okBorda,bordaMin:R.bordaMin,
+    Ntmesa:R.Ntmesa,pernaNec:R.pernaNec,pernaMin:R.pernaMin,pernaFilete:R.pernaFilete,
+    DIS:S.DIS.map(function(D){ return {nome:D.c.nome,N:D.c.N,Mx:D.c.Mx,My:D.c.My,V:D.c.V,
+      xcaso:D.x.caso,xy:D.x.y,xsig:D.x.sig,xSFt:D.x.SFt,xe:D.x.e,xecrit:D.x.ecrit,xok:D.x.ok,xmsg:D.x.msg,
+      ycaso:D.y.caso,yy:D.y.y,ysig:D.y.sig,ySFt:D.y.SFt,ye:D.y.e,yecrit:D.y.ecrit,yok:D.y.ok,ymsg:D.y.msg}; }),
+    okPlaca:R.okPlaca,okConc:R.okConc,okChum:R.okChum,okTudo:R.okTudo,
+    MEM:MEM,nRep:nR,nVer:nV};
+  return OUT;
+}
+
+/* ---------------------------------------------------------------------------
+   CROQUI — planta e corte.
+   A planta mostra de onde saem lx, ly, a1 e o braço a; o corte mostra o que
+   o memorial calcula e que não dá para enxergar na planta: o bloco comprimido
+   de comprimento y, a tensão σc,Sd contra σc,Rd, a tração no chumbador e o
+   embutimento. É esse desenho que responde "de onde saiu esse y".
+   ------------------------------------------------------------------------- */
+function placaBaseCroqui(G){
+  var W=132, H=118, D=Desenho(W,H);
+  var CAZ=[25,55,90], CCOT=[30,90,170], CVM=[200,60,40], CVD=[0,110,80],
+      CLAR=[200,120,40], CCH=[214,221,230], CCHL=[70,80,95], CGR=[120,132,150],
+      CCONC=[232,234,232], CCONCL=[150,160,158], CAC=[20,20,20],
+      CTEN=[255,214,170], CTENL=[205,120,45];
+  function nf(x,dd){ if(x===null||x===undefined||!isFinite(x)) return "—";
+                     return x.toFixed(dd===undefined?1:dd).replace(".",","); }
+
+  var yTit1=8.0, yTit2=13.6, yRot=19.5, yP0=23.0, hP=62.0,
+      yLin=90.0, yr1=95.5, yr2=100.5, yr3=105.5, yr4=110.5, yr5=116.5;
+
+  D.txt(W/2,yTit1,"PLACA DE BASE   ·   PL "+nf(G.lx,0)+" × "+nf(G.ly,0)+" × "+nf(G.tp,1)+
+        " mm   ·   "+G.nb+" chumbadores Ø "+(G.dbPol||nf(G.db,1)+" mm"),
+        {c:CAZ,fs:7.0,al:"center",b:true});
+  D.txt(W/2,yTit2,"σc,Rd "+nf(G.sR*10,2)+" MPa   ·   ΣFt "+nf(G.SFtMax,1)+" kN   ·   VSd "+
+        nf(G.VSdMax,1)+" kN   ·   "+(G.okTudo?"aprovada":"REPROVADA"),
+        {c:(G.okTudo?CVD:CVM),fs:6.0,al:"center"});
+
+  /* =================== PLANTA =================== */
+  var xA=4, xB=62;
+  D.txt((xA+xB)/2,yRot,"PLANTA",{c:CGR,fs:5.6,al:"center",b:true});
+  var lx=G.lx, ly=G.ly, half=Math.max(lx,ly)/2*1.30;
+  var eP=Math.min((xB-xA)/(lx*1.42), hP/(ly*1.42));
+  if(!isFinite(eP)||eP<=0) eP=0.05;
+  var oxP=(xA+xB)/2, oyP=yP0+hP/2;
+  function PX(v){ return Math.max(xA,Math.min(xB,oxP+v*eP)); }
+  function PY(v){ return Math.max(yP0,Math.min(yP0+hP,oyP+v*eP)); }
+
+  /* placa */
+  D.ret(PX(-lx/2),PY(-ly/2),PX(lx/2)-PX(-lx/2),PY(ly/2)-PY(-ly/2),
+        {f:[236,240,246],c:[55,68,88],e:0.55});
+  /* pilar */
+  var d=G.d, bf=G.bf, tf=G.tf, tw=G.tw;
+  /* PX e PY grampeiam o CENTRO na moldura, mas o raio não passa por eles: com
+     placa minúscula a escala dispara e o círculo sai da página inteira. O
+     fuzz do PDF pegou isso em 6 de 2500 casos. Teto no raio, metade do painel. */
+  var rMax=Math.min((xB-xA)/2, hP/2);
+  if(G.tipo2==="TUBCIRC"){
+    D.circ(PX(0),PY(0),Math.max(1,Math.min(rMax,(d/2)*eP)),{f:CCH,c:CCHL,e:0.5});
+  } else if(G.tipo2==="TUBRET"){
+    D.ret(PX(-d/2),PY(-bf/2),PX(d/2)-PX(-d/2),PY(bf/2)-PY(-bf/2),{f:CCH,c:CCHL,e:0.5});
+  } else {
+    /* perfil I: mesas perpendiculares a x, alma ao longo de x */
+    D.ret(PX(-d/2),PY(-bf/2),PX(-d/2+tf)-PX(-d/2),PY(bf/2)-PY(-bf/2),{f:CCH,c:CCHL,e:0.45});
+    D.ret(PX(d/2-tf),PY(-bf/2),PX(d/2)-PX(d/2-tf),PY(bf/2)-PY(-bf/2),{f:CCH,c:CCHL,e:0.45});
+    D.ret(PX(-d/2+tf),PY(-tw/2),PX(d/2-tf)-PX(-d/2+tf),PY(tw/2)-PY(-tw/2),{f:CCH,c:CCHL,e:0.45});
+  }
+  /* chumbadores */
+  var ax=G.ax, ay=G.ay, rr=Math.max(0.7,Math.min(3.0,(G.db/2)*eP*1.6));
+  var linhas=(G.nb===4)?[-1,1]:((G.nb===6)?[-1,0,1]:[-1,-0.333,0.333,1]);
+  var ii;
+  for(ii=0;ii<linhas.length;ii++){
+    D.circ(PX(-ax),PY(ay*linhas[ii]),rr,{f:[255,255,255],c:CAC,e:0.35});
+    D.circ(PX( ax),PY(ay*linhas[ii]),rr,{f:[255,255,255],c:CAC,e:0.35});
+  }
+  /* o lado tracionado, marcado */
+  if(G.SFtMax>0){
+    for(ii=0;ii<linhas.length;ii++)
+      D.circ(PX(-ax),PY(ay*linhas[ii]),rr*0.45,{f:CVM,c:CVM,e:0.2});
+    D.txt(PX(-ax),PY(-ly/2)-1.6,"tracionados",{c:CVM,fs:4.6,al:"center",b:true});
+  }
+  /* cotas */
+  D.cotaH(PX(-lx/2),PX(lx/2),PY(ly/2)+5.0,nf(lx,0));
+  D.cotaV(PX(-lx/2)-4.5,PY(-ly/2),PY(ly/2),nf(ly,0));
+  D.cotaH(PX(-ax),PX(ax),PY(ly/2)+10.5,"2a = "+nf(2*ax,0));
+  /* a1 vai para a linha de rodapé da planta. Flutuando no canto superior
+     direito, ele dividia a linha com "tracionados" e os dois se encavalavam
+     sempre que a placa saía larga e baixa — 8 casos em 400 na medição. */
+  D.txt(xA,yP0+hP+3.0,"[mm]   ·   a1 = "+nf(G.a1,0)+" mm da borda",{c:CCOT,fs:5.2});
+
+  /* =================== CORTE =================== */
+  var xC=68, xD=128;
+  /* o corte mostra a combinação que mais TRACIONA o chumbador, que é a que
+     interessa olhar — e o título tem de nomear essa, não a primeira da lista */
+  var Dg=null, k;
+  for(k=0;k<G.DIS.length;k++){ if(!Dg||G.DIS[k].xSFt>Dg.xSFt) Dg=G.DIS[k]; }
+  if(!Dg) Dg=G.DIS[0];
+  D.txt((xC+xD)/2,yRot,"CORTE — eixo x   ·   "+(Dg?Dg.nome:""),{c:CGR,fs:5.6,al:"center",b:true});
+  var ycm=Dg?Dg.xy:0, ymm=ycm*10;                   /* y do bloco comprimido, mm */
+
+  /* O corte tem de caber INTEIRO na sua moldura, incluindo a seta de N acima
+     do pilar. Deixar a escala só para o bloco e depois desenhar a seta "mais
+     para cima" encosta o rótulo no subtítulo — foi o que a medição no
+     navegador acusou em 283 dos 338 croquis. Então o espaço da seta é
+     RESERVADO em unidades de desenho antes de calcular a escala, e o modelo
+     é ajustado ao que sobra.                                               */
+  var blx=(G.temBloco&&G.blX>0)?G.blX:lx*1.35;
+  var blh=G.hef*1.25;
+  var hg0=Math.max(G.hGr,8), tpv0=Math.max(G.tp,10);
+  var hcol0=Math.max(lx*0.42,60);
+  var topoLivre=11.0;                       /* unidades para a seta e o rótulo de N */
+  var yCorte0=yP0+1.5, hCorte=hP-1.5;
+  var altMod=hg0+tpv0+hcol0+blh;            /* mm, do topo do pilar ao fundo do bloco */
+  var eC=Math.min((xD-xC)/Math.max(blx*1.02,1),
+                  (hCorte-topoLivre)/Math.max(altMod,1));
+  if(!isFinite(eC)||eC<=0) eC=0.05;
+  var oxC=(xC+xD)/2, oyC=yCorte0+topoLivre+(hg0+tpv0+hcol0)*eC;
+  function CX(v){ return Math.max(xC,Math.min(xD,oxC+v*eC)); }
+  function CY(v){ return Math.max(yCorte0,Math.min(yCorte0+hCorte,oyC+v*eC)); }
+  D.ret(CX(-blx/2),CY(0),CX(blx/2)-CX(-blx/2),CY(blh)-CY(0),{f:CCONC,c:CCONCL,e:0.4});
+  D.hach(CX(-blx/2),CY(0),CX(blx/2)-CX(-blx/2),CY(blh)-CY(0),{c:[205,210,208],p:2.6,e:0.14});
+  /* graute */
+  var hg=hg0;
+  D.ret(CX(-lx/2),CY(-hg),CX(lx/2)-CX(-lx/2),CY(0)-CY(-hg),{f:[246,240,224],c:[190,175,140],e:0.35});
+  /* placa */
+  var tpv=tpv0;
+  D.ret(CX(-lx/2),CY(-hg-tpv),CX(lx/2)-CX(-lx/2),CY(-hg)-CY(-hg-tpv),
+        {f:[236,240,246],c:[55,68,88],e:0.55});
+  /* pilar em corte */
+  var hcol=hcol0;
+  D.ret(CX(-d/2),CY(-hg-tpv-hcol),CX(d/2)-CX(-d/2),CY(-hg-tpv)-CY(-hg-tpv-hcol),
+        {f:CCH,c:CCHL,e:0.5});
+
+  /* diagrama de tensões: bloco comprimido do lado +x */
+  if(ymm>0.5&&Dg&&Dg.xsig>0){
+    var hTen=Math.min(16, 4+12*Math.min(Dg.xsig/Math.max(G.sR,1e-9),1));
+    var x0=CX(lx/2-ymm), x1=CX(lx/2);
+    D.ret(x0,CY(0),x1-x0,hTen,{f:CTEN,c:CTENL,e:0.45});
+    var nseta=Math.max(2,Math.min(6,Math.round((x1-x0)/4)));
+    for(k=0;k<nseta;k++){
+      var xs=x0+(x1-x0)*(k+0.5)/nseta;
+      D.seta(xs,CY(0)+hTen,xs,CY(0)+1.2,{c:CTENL,e:0.35});
+    }
+    /* a cota de y e o rótulo da tensão vão ABAIXO do diagrama: acima deles só
+       há a faixa do graute, de 2 unidades, e a cota encavalava na placa.  */
+    /* presos acima da linha do rodapé: com bloco raso o diagrama termina
+       baixo e o rótulo da tensão caía em cima dos números do rodapé. */
+    var yCota=Math.min(CY(0)+hTen+2.4, yLin-7.8);
+    D.cotaH(x0,x1,yCota,"y = "+nf(ymm,0));
+    D.txt((x0+x1)/2,Math.min(CY(0)+hTen+7.2,yLin-3.0),
+          "σc,Sd "+nf(Dg.xsig*10,2)+" MPa",{c:CTENL,fs:4.9,al:"center",b:true});
+  }
+  /* chumbadores em corte, lado tracionado em -x */
+  var xb=CX(-ax), xb2=CX(ax);
+  var yTopB=CY(-hg-tpv), yBotB=CY(G.hef);
+  D.linha(xb,yTopB-2.5,xb,yBotB,{c:CAC,e:0.55});
+  D.linha(xb2,yTopB-2.5,xb2,yBotB,{c:CAC,e:0.4});
+  /* porca de ancoragem */
+  D.ret(xb-1.4,yBotB-1.0,2.8,1.0,{f:CAC,c:CAC,e:0.2});
+  D.ret(xb2-1.4,yBotB-1.0,2.8,1.0,{f:CAC,c:CAC,e:0.2});
+  if(G.SFtMax>0){
+    /* a seta da tração sobe a partir da placa, dentro da altura do pilar.
+       Com pilar curto no desenho ela escapava por cima e o rótulo batia no
+       de N; o piso abaixo mantém os dois separados sem mover o desenho.  */
+    var yFtTeto=CY(-hg-tpv-hcol)-9.6+5.5;
+    var yFtLab=Math.max(CY(-hg-tpv)-10.8, yFtTeto);
+    D.seta(xb,yFtLab+8.0,xb,yFtLab+1.4,{c:CVM,e:0.7});
+    D.txt(xb,yFtLab,"ΣFt "+nf(G.SFtMax,0)+" kN",{c:CVM,fs:5.2,al:"center",b:true});
+  }
+  D.cotaV(CX(-blx/2)+2.0,CY(0),yBotB,"hef "+nf(G.hef,0));
+  /* normal e momento no topo do pilar */
+  var yN=CY(-hg-tpv-hcol);
+  if(Dg){
+    /* com tração a seta aponta para CIMA, saindo do pilar; com compressão
+       aponta para baixo, entrando nele. O sentido é a informação. */
+    var sobe=(Dg.N<0);
+    D.seta(CX(0),yN-(sobe?2.0:8.0),CX(0),yN-(sobe?8.0:2.0),{c:(sobe?CVM:CAZ),e:0.8});
+    /* N e M na MESMA linha, acima do pilar. Separados, o rótulo de M caía na
+       faixa da cota de y sempre que o pilar ficava curto no desenho — 62 dos
+       338 croquis. Juntos, não existe mais a faixa onde se cruzar.        */
+    D.txt(CX(0),yN-9.6,"N "+nf(Dg.N,0)+" kN   ·   M "+nf(Dg.Mx/100,0)+" kNm",
+          {c:(sobe?CVM:CAZ),fs:5.2,al:"center",b:true});
+  }
+  D.txt(xC,yP0+hP+3.0,"graute "+nf(G.hGr,0)+" mm   ·   bloco fck "+nf(G.fck,0)+" MPa",{c:CGR,fs:4.8});
+
+  /* =================== RODAPÉ =================== */
+  D.linha(4,yLin,W-4,yLin,{c:[200,212,228],e:0.3});
+  function cel(xL,xR2,y,rot,val,quente){
+    var c=quente?CVM:CGR;
+    D.txt(xL,y,rot,{c:c,fs:5.2,b:quente});
+    D.txt(xR2,y,val,{c:c,fs:5.2,al:"right",b:quente});
+  }
+  cel(6,62,yr1,"σc,Sd / σc,Rd",nf(Dg?Dg.xsig:0,3)+" / "+nf(G.sR,3)+" kN/cm²",
+      !!(Dg&&Dg.xsig>G.sR+1e-9));
+  cel(70,126,yr1,"espessura tp",nf(G.tp,1)+" mm  (nec. "+nf(G.tpReq,1)+")",!G.okTp);
+  cel(6,62,yr2,"chumbador — aço",nf(G.FtSd,1)+" / "+nf(G.FtAco,1)+" kN  ("+nf(G.rAco,3)+")",!G.okAco);
+  cel(70,126,yr2,"Tabela 18 NBR 8800",(G.T18ok?"disposições atendidas":"NÃO atendidas"),!G.T18ok);
+  cel(6,62,yr3,"ACI cone  Ncbg,Rd",nf(G.Ncbg,1)+" kN  ("+nf(G.rCone,3)+")",!G.okCone);
+  cel(70,126,yr3,"ACI arrancamento",nf(G.Npn,1)+" kN  ("+nf(G.rPull,3)+")",!G.okPull);
+  cel(6,62,yr4,"cortante — "+G.Vmec,nf(G.VmecRd,1)+" kN  ("+nf(G.rV,3)+")",!G.okV);
+  cel(70,126,yr4,"flexão oblíqua  α="+nf(G.alfa,1),nf(G.rObl,3),!G.okObl);
+  D.txt(W/2,yr5,"PL "+nf(G.lx,0)+" × "+nf(G.ly,0)+" × "+nf(G.tp,1)+" mm   ·   "+G.nb+" Ø "+
+        (G.dbPol||nf(G.db,1))+"   hef "+nf(G.hef,0)+" mm   ·   "+
+        (G.okTudo?"aprovada":"REPROVADA — ver memorial"),
+        {c:G.okTudo?CAZ:CVM,fs:7.0,al:"center",b:true});
+  return D;
+}
+
 const CALCS={
   fundacao:{
     titulo:"Fundação pelo apoio mais carregado — sapata, bloco sobre estacas e tubulão",
@@ -20309,6 +21710,116 @@ const CALCS={
     croqui:chapaSimplesCroqui,
     calcular:chapaSimplesCalc
   },
+  placa_base:{
+    titulo:"Placa de base de pilar — aço, concreto e chumbadores",
+    referencia:"Dimensionamento e verificação de placa de base exposta de pilar metálico, com esforço normal de compressão ou de tração, momento fletor nos dois eixos e esforço cortante, conforme ABNT NBR 8800:2024, ACI 318:2025, ABNT NBR 6118:2023 e AISC Design Guide 1 (3ª edição, 2024). Pressão de contato no concreto pelo item 6.6.5 da NBR 8800, com σc,Rd = 0,85·fck/γc·√(A2/A1) limitado a 1,7·fck/γc e A2 obtido do contorno homotético dentro do bloco. Excentricidade crítica e = ½(H − N/(B·σc,Rd)) separando pequena de grande excentricidade; na grande excentricidade a tensão é fixada em σc,Rd, que é a hipótese que torna o problema determinado, e o comprimento do bloco comprimido sai de y = (a + H/2) − √[(a + H/2)² − 2(M + N·a)/(B·σc,Rd)], válida tanto para compressão quanto para tração com a convenção de N positivo em compressão. Flexão da placa pelos balanços m = (lx − 0,95d)/2 e n = (ly − 0,80bf)/2 do AISC DG 1, com a correção do apêndice B.4 quando o bloco comprimido é mais curto que o balanço, e pelo momento da tração nos chumbadores espalhada na largura efetiva por dispersão a 45°; espessura por tp ≥ √(4·γa1·MSd/fy). Chumbador à tração por escoamento da seção bruta e ruptura da seção líquida com Ae = 0,75·Ag. Ancoragem no concreto verificada por duas vias em paralelo: as disposições construtivas da Tabela 18 da NBR 8800:2024, que dispensam os estados-limites do concreto quando integralmente atendidas, e o ACI 318:2025 completo, com cone de concreto (Nb = kc·√fck·hef^1,5, áreas projetadas ANc e ANco e os fatores ψec, ψed, ψc, ψcp e ψcm), arrancamento junto à porca (8·Abrg·fck), ruptura lateral do concreto quando ca1 < 0,4·hef, ruptura na borda por cortante, pryout e a interação de potência 5/3. Cortante por atrito com μ = 0,45 e τc,Rd = 0,2·fck/γc limitado a 4 MPa, por barra de cisalhamento dimensionada para a totalidade do cortante com A2/A1 = 4, ou pelos chumbadores com a interação tração-flexão-corte do item 6.7.2.5 da NBR 8800:2024. Flexão oblíqua pelo método aproximado do AISC DG 1 com envoltória de expoente α. Parte civil com os mínimos de bloco e armadura da Tabela 18, comprimento de ancoragem reta e com gancho pela NBR 6118:2023, e a armadura suplementar de cone e de fendilhamento quando os estados-limites do concreto não passam. Coeficientes γa1 = 1,10, γa2 = 1,35, γc = 1,40 e γs = 1,15. Fora do escopo: dimensionamento do bloco pela NBR 6118, placa enrijecida, base embutida, fadiga, sismo e chumbador químico de pós-concretagem, cuja resistência ao arrancamento tem de vir de ensaio do fabricante.",
+    campos:[
+      {tipo:"head",label:"Combinação 1 — normalmente a de MÁXIMA COMPRESSÃO, que dimensiona a placa"},
+      {id:"pbN1",label:"ESFORÇO NORMAL de cálculo  N  (positivo = COMPRESSÃO)",unidade:"kN",tipo:"number",valor:630.94,step:"10"},
+      {id:"pbMx1",label:"MOMENTO em torno do eixo de MAIOR inércia  Mx  (flexiona a placa ao longo de lx)",unidade:"kNm",tipo:"number",valor:215.20,step:"5"},
+      {id:"pbMy1",label:"MOMENTO em torno do eixo de MENOR inércia  My  (flexiona ao longo de ly)",unidade:"kNm",tipo:"number",valor:14.93,step:"1"},
+      {id:"pbV1",label:"ESFORÇO CORTANTE de cálculo  V  (resultante horizontal)",unidade:"kN",tipo:"number",valor:84.56,step:"5"},
+      {tipo:"head",label:"Combinação 2 — a de ARRANCAMENTO: mínima compressão com máximo momento. É ela que puxa o chumbador"},
+      {id:"pbComb2",label:"USAR a segunda combinação",tipo:"select",valor:"SIM",opcoes:[
+        {v:"SIM",t:"Sim — rodar as duas e dizer qual governa cada verificação  (recomendado)"},
+        {v:"NAO",t:"Não — uma combinação só"}]},
+      {id:"pbN2",label:"ESFORÇO NORMAL  N  da combinação 2  (NEGATIVO = tração / arrancamento)",unidade:"kN",tipo:"number",valor:-31.48,step:"10"},
+      {id:"pbMx2",label:"MOMENTO Mx da combinação 2",unidade:"kNm",tipo:"number",valor:195.66,step:"5"},
+      {id:"pbMy2",label:"MOMENTO My da combinação 2",unidade:"kNm",tipo:"number",valor:12.67,step:"1"},
+      {id:"pbV2",label:"CORTANTE V da combinação 2",unidade:"kN",tipo:"number",valor:62.83,step:"5"},
+      {tipo:"head",label:"Pilar"},
+      {id:"pbTipo",label:"TIPO de seção do pilar",tipo:"select",valor:"I",opcoes:[
+        {v:"I",t:"Perfil I ou H — balanços 0,95d e 0,80bf"},
+        {v:"TUBRET",t:"Tubular retangular — balanços 0,95 nas duas direções"},
+        {v:"TUBCIRC",t:"Tubular circular — balanços 0,80 nas duas direções"}]},
+      {id:"pbD",label:"ALTURA d do perfil  (diâmetro, se tubular circular)",unidade:"mm",tipo:"number",valor:308,step:"10"},
+      {id:"pbBf",label:"LARGURA bf da mesa  (igual a d, se tubular circular)",unidade:"mm",tipo:"number",valor:305,step:"10"},
+      {id:"pbTf",label:"ESPESSURA tf da mesa  (parede, se tubular)",unidade:"mm",tipo:"number",valor:15.4,step:"0.5"},
+      {id:"pbTw",label:"ESPESSURA tw da alma",unidade:"mm",tipo:"number",valor:9.9,step:"0.5"},
+      {id:"pbAcoPil",label:"AÇO do pilar",tipo:"select",valor:"A572G50",opcoes:[
+        {v:"A36",t:"ASTM A36 / MR250  (fy 250 · fu 400 MPa)"},
+        {v:"A572G42",t:"ASTM A572 Gr.42  (fy 290 · fu 415 MPa)"},
+        {v:"A572G50",t:"ASTM A572 Gr.50 / AR350  (fy 345 · fu 450 MPa)"},
+        {v:"A588",t:"ASTM A588 / AR350 COR  (fy 345 · fu 450 MPa)"},
+        {v:"A992",t:"ASTM A992  (fy 345 · fu 450 MPa)"}]},
+      {tipo:"head",label:"Placa de base — deixe 0 para a calculadora propor"},
+      {id:"pbAcoPl",label:"AÇO da placa",tipo:"select",valor:"A36",opcoes:[
+        {v:"A36",t:"ASTM A36 / MR250  (fy 250 MPa) — o preferível para placa de base"},
+        {v:"A572G42",t:"ASTM A572 Gr.42  (fy 290 MPa)"},
+        {v:"A572G50",t:"ASTM A572 Gr.50  (fy 345 MPa)"},
+        {v:"A588",t:"ASTM A588  (fy 345 MPa)"},
+        {v:"OUTRO",t:"Outro — informar fy abaixo"}]},
+      {id:"pbFyPl",label:"fy da placa  (só quando o aço for OUTRO)",unidade:"kN/cm²",tipo:"number",valor:0,step:"0.5"},
+      {id:"pbLx",label:"DIMENSÃO lx da placa — paralela à ALTURA d do pilar   (0 = propor)",unidade:"mm",tipo:"number",valor:0,step:"25"},
+      {id:"pbLy",label:"DIMENSÃO ly da placa — paralela à LARGURA bf   (0 = propor)",unidade:"mm",tipo:"number",valor:0,step:"25"},
+      {id:"pbTp",label:"ESPESSURA tp da placa   (0 = propor a comercial)",unidade:"mm",tipo:"number",valor:0,step:"1"},
+      {tipo:"head",label:"Concreto do bloco ou pedestal"},
+      {id:"pbFck",label:"fck do concreto",unidade:"MPa",tipo:"number",valor:25,step:"5"},
+      {id:"pbBlocoX",label:"DIMENSÃO do bloco na direção x   (0 = não informado, usa A2/A1 = 1)",unidade:"mm",tipo:"number",valor:0,step:"50"},
+      {id:"pbBlocoY",label:"DIMENSÃO do bloco na direção y   (0 = não informado)",unidade:"mm",tipo:"number",valor:0,step:"50"},
+      {id:"pbBlocoH",label:"ALTURA do bloco ou pedestal  h1",unidade:"mm",tipo:"number",valor:800,step:"50"},
+      {id:"pbFiss",label:"Concreto FISSURADO para as cargas de serviço",tipo:"select",valor:"SIM",opcoes:[
+        {v:"SIM",t:"Sim — hipótese conservadora do ACI, ψc = 1,00  (recomendado)"},
+        {v:"NAO",t:"Não — concreto não fissurado, ψc = 1,25 (pré) ou 1,40 (pós)"}]},
+      {id:"pbGrauteH",label:"ALTURA do graute",unidade:"mm",tipo:"number",valor:30,step:"5"},
+      {tipo:"head",label:"Chumbadores"},
+      {id:"pbAcoCh",label:"AÇO do chumbador",tipo:"select",valor:"A36",opcoes:[
+        {v:"A36",t:"ASTM A36  (fy 250 · fu 400 MPa) — o único que a Tabela 18 da NBR 8800 aceita"},
+        {v:"A588",t:"ASTM A588  (fy 345 · fu 480 MPa)"},
+        {v:"OUTRO",t:"Outro — informar fy e fu abaixo"}]},
+      {id:"pbFyCh",label:"fy do chumbador  (só quando o aço for OUTRO)",unidade:"kN/cm²",tipo:"number",valor:0,step:"0.5"},
+      {id:"pbFuCh",label:"fu do chumbador  (só quando o aço for OUTRO)",unidade:"kN/cm²",tipo:"number",valor:0,step:"0.5"},
+      {id:"pbNb",label:"NÚMERO TOTAL de chumbadores",tipo:"select",valor:"4",opcoes:[
+        {v:"4",t:"4 — arranjo quadrado, o layout desejável do AISC DG 1"},
+        {v:"6",t:"6 — três linhas por lado"},
+        {v:"8",t:"8 — quatro linhas por lado"}]},
+      {id:"pbDb",label:"BITOLA do chumbador   (AUTO sobe a bitola até o aço passar)",tipo:"select",valor:"AUTO",opcoes:[
+        {v:"AUTO",t:"AUTO — a menor bitola da tabela que atende"},
+        {v:"19.05",t:'3/4"  (19,05 mm) — a bitola preferível do AISC DG 1'},
+        {v:"22.23",t:'7/8"  (22,23 mm)'},
+        {v:"25.40",t:'1"  (25,40 mm)'},
+        {v:"31.75",t:'1 1/4"  (31,75 mm)'},
+        {v:"38.10",t:'1 1/2"  (38,10 mm)'},
+        {v:"44.45",t:'1 3/4"  (44,45 mm)'},
+        {v:"50.80",t:'2"  (50,80 mm)'}]},
+      {id:"pbAx",label:"BRAÇO a na direção x — do centro da placa ao eixo do chumbador   (0 = lx/2 − a1)",unidade:"mm",tipo:"number",valor:0,step:"10"},
+      {id:"pbAy",label:"BRAÇO a na direção y   (0 = ly/2 − a1)",unidade:"mm",tipo:"number",valor:0,step:"10"},
+      {id:"pbHef",label:"EMBUTIMENTO EFETIVO hef   (0 = 12·db, o mínimo do ASCE)",unidade:"mm",tipo:"number",valor:0,step:"25"},
+      {id:"pbAncor",label:"DISPOSITIVO de ancoragem",tipo:"select",valor:"PORCA",opcoes:[
+        {v:"PORCA",t:"Porca ou cabeça de ancoragem — o mais adequado"},
+        {v:"GANCHO",t:"Gancho J ou L — menor resistência ao arrancamento, proibido pelo Eurocode"},
+        {v:"CHAPA",t:"Chapa de ancoragem circular"}]},
+      {id:"pbPre",label:"INSTALAÇÃO do chumbador",tipo:"select",valor:"PRE",opcoes:[
+        {v:"PRE",t:"Pré-concretagem — instalado antes da concretagem  (kc = 10,04)"},
+        {v:"POS",t:"Pós-concretagem — instalado em concreto endurecido  (kc = 7,11)"}]},
+      {id:"pbCat",label:"CATEGORIA de instalação do ACI 355  (só para pós-concretagem)",tipo:"select",valor:"1",opcoes:[
+        {v:"1",t:"Categoria 1 — baixa sensibilidade à instalação, alta confiabilidade"},
+        {v:"2",t:"Categoria 2 — média sensibilidade, média confiabilidade"},
+        {v:"3",t:"Categoria 3 — alta sensibilidade, baixa confiabilidade"}]},
+      {id:"pbCa1",label:"DISTÂNCIA ca1 do chumbador à borda do concreto, direção x   (0 = do bloco)",unidade:"mm",tipo:"number",valor:0,step:"10"},
+      {id:"pbCa2",label:"DISTÂNCIA ca2 à borda, direção y   (0 = do bloco)",unidade:"mm",tipo:"number",valor:0,step:"10"},
+      {id:"pbArmSup",label:"ARMADURA SUPLEMENTAR presente junto aos chumbadores",tipo:"select",valor:"NAO",opcoes:[
+        {v:"NAO",t:"Não — ψa reduzido"},
+        {v:"SIM",t:"Sim — estribos ou barras detalhadas para conter a ruptura do concreto"}]},
+      {id:"pbTa",label:"ESPESSURA da arruela especial   (0 = da Tabela 18)",unidade:"mm",tipo:"number",valor:0,step:"0.5"},
+      {tipo:"head",label:"Transmissão do esforço cortante"},
+      {id:"pbMecV",label:"MECANISMO adotado para o cortante",tipo:"select",valor:"ATRITO",opcoes:[
+        {v:"ATRITO",t:"Atrito placa–concreto — só existe com a placa comprimida"},
+        {v:"BARRA",t:"Barra de cisalhamento — independe da compressão, resiste a 100 % do V"},
+        {v:"CHUMBADOR",t:"Chumbadores — com a ressalva do AISC DG 1, exige arruela soldada"}]},
+      {id:"pbMu",label:"COEFICIENTE DE ATRITO μ  entre a placa e o concreto",unidade:"—",tipo:"number",valor:0.45,step:"0.05"},
+      {id:"pbBarraH",label:"ALTURA EMBUTIDA da barra de cisalhamento  (só quando for BARRA)",unidade:"mm",tipo:"number",valor:0,step:"10"},
+      {id:"pbBarraB",label:"LARGURA da barra de cisalhamento  (só quando for BARRA)",unidade:"mm",tipo:"number",valor:0,step:"10"},
+      {id:"pbBarraT",label:"ESPESSURA da barra de cisalhamento  (só quando for BARRA)",unidade:"mm",tipo:"number",valor:0,step:"1"},
+      {tipo:"head",label:"Flexão oblíqua"},
+      {id:"pbAlfa",label:"EXPOENTE α da envoltória de interação",tipo:"select",valor:"1.0",opcoes:[
+        {v:"1.0",t:"α = 1,0 — reta entre os dois momentos, a abordagem conservadora"},
+        {v:"1.5",t:"α = 1,5 — intermediário"},
+        {v:"2.0",t:"α = 2,0 — Amaral (2014) e Fasaee (2018); o DG 1 aceita SEM tração e com V por atrito ou barra"}]}
+    ],
+    croqui:placaBaseCroqui,
+    calcular:placaBaseCalc
+  },
 };
 
 /* Restaura todos os campos de uma calculadora aos valores padrão do registro CALCS */
@@ -24098,6 +25609,107 @@ function gerarRelatorio(){
       nt(XL,258,"Volume de câmaras pelo CICLO, não pela vazão instantanea. Tempo de filtração por Ruth, com a resistência específica da torta,",120,130,150,5.6);
       nt(XL,261.5,"que e grandeza de ENSAIO DE FOLHA. Sem esse ensaio, o ciclo, a área e o número de placas são estimativa.",120,130,150,5.6);
       nt(XL,265,"NR-12 (protecoes e intertravamento de abertura)  ·  NBR 6118 (fundacao)  ·  NBR 8800 (portico)  ·  NBR 10004 (classe da torta).",120,130,150,5.6);
+
+    } else if(G.tipo==="placabase"){
+      if(G.MEM&&G.MEM.length){
+        doc.setFillColor(14,27,46); doc.rect(0,0,210,20,"F");
+        doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(11);
+        doc.text(san("MEMORIAL DE CÁLCULO CONSOLIDADO"),14,11);
+        doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(200,215,235);
+        doc.text(san((G.nRep===0?"Nenhuma verificação reprovada":G.nRep+" verificacao(oes) REPROVADA(S)")+
+          "   -   PL "+G.lx.toFixed(0)+" x "+G.ly.toFixed(0)+" x "+G.tp.toFixed(1)+" mm"+
+          "  ·  "+G.nb+" chumbadores "+(G.dbPol||G.db.toFixed(1)+" mm")+
+          "  ·  SFt "+G.SFtMax.toFixed(1)+" kN"),14,16);
+        doc.autoTable({startY:24,theme:"grid",margin:{left:14,right:14},
+          head:[[san("N"),san("Verificacao"),san("Equação / base"),san("Resultado"),san("Criterio"),san("Status")]],
+          body:G.MEM.map(function(m){ return m.map(san); }),
+          styles:{fontSize:5.9,cellPadding:1.0,overflow:"linebreak",lineColor:[205,215,228],lineWidth:0.15},
+          headStyles:{fillColor:[14,27,46],textColor:[255,255,255],fontSize:6.2},
+          columnStyles:{0:{cellWidth:7,halign:"center"},1:{cellWidth:36},2:{cellWidth:44},3:{cellWidth:33},4:{cellWidth:35},5:{cellWidth:27,halign:"center",fontStyle:"bold"}},
+          didParseCell:function(d){
+            if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="REPROVADO"){ d.cell.styles.fillColor=[253,232,232]; d.cell.styles.textColor=[150,30,30]; }
+            else if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="VERIFICAR"){ d.cell.styles.fillColor=[255,248,225]; }
+            else if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="GOVERNA"){ d.cell.styles.fillColor=[232,242,252]; d.cell.styles.textColor=[20,60,100]; } }});
+        doc.addPage();
+        doc.setFillColor(14,27,46); doc.rect(0,0,W,20,"F");
+        try{ if(REPORT_LOGO&&REPORT_LOGO.complete) doc.addImage(REPORT_LOGO,"PNG",10,3,42,14); }catch(e){}
+        doc.setTextColor(244,247,250); doc.setFont("helvetica","bold"); doc.setFontSize(12);
+        doc.text(san("Croqui esquemático — "+CUR_EQ.modelo+(tagVal?"  (TAG: "+tagVal+")":"")),60,12);
+        doc.setFont("helvetica","normal");
+      }
+      var XL=15, XR=195;
+      function nt(x,y,t,r,g2,b2,fs){ var f=fs||6.0; doc.setTextColor(r,g2,b2); doc.setFontSize(f);
+        var w2=doc.getTextWidth(san(t)); doc.text(san(t),Math.max(XL,Math.min(XR-w2,x)),y); }
+      function ntc(x,y,t,r,g2,b2,fs){ var f=fs||6.0; doc.setTextColor(r,g2,b2); doc.setFontSize(f);
+        var w2=doc.getTextWidth(san(t)); doc.text(san(t),Math.max(XL+w2/2,Math.min(XR-w2/2,x)),y,{align:"center"}); }
+
+      ntc(105,28,"PLACA DE BASE  ·  PL "+G.lx.toFixed(0)+" x "+G.ly.toFixed(0)+" x "+
+          G.tp.toFixed(1).replace(".",",")+" mm  ·  "+G.nb+" chumbadores "+
+          (G.dbPol||G.db.toFixed(1)+" mm")+"  ·  pilar "+G.d.toFixed(0)+" x "+G.bf.toFixed(0)+" mm",
+          20,60,100,9.0);
+      ntc(105,33.5,"sigma_c,Rd = "+(G.sR*10).toFixed(2).replace(".",",")+" MPa   ·   SFt = "+
+          G.SFtMax.toFixed(1).replace(".",",")+" kN   ·   VSd = "+G.VSdMax.toFixed(1).replace(".",",")+
+          " kN   ·   "+(G.okTudo?"base aprovada":"base REPROVADA"),
+          G.okTudo?20:170,G.okTudo?110:40,G.okTudo?80:40,8.0);
+      doc.setDrawColor(200,212,228); doc.setLineWidth(0.3); doc.line(XL,37,XR,37);
+
+      var DP=placaBaseCroqui(G);
+      pdfDe(DP,doc,XL,41,(XR-XL)/DP.w);
+
+      var yT=41+DP.h*((XR-XL)/DP.w)+5;
+      doc.autoTable({startY:yT,theme:"grid",margin:{left:XL,right:15},
+        head:[[san("Combinacao"),san("N (kN)"),san("Mx (kNm)"),san("My (kNm)"),san("V (kN)"),
+               san("Caso eixo x"),san("y (cm)"),san("SFt (kN)")]],
+        body:G.DIS.map(function(D){ return [D.nome, D.N.toFixed(1), (D.Mx/100).toFixed(1),
+          (D.My/100).toFixed(1), D.V.toFixed(1), D.xcaso,
+          (D.xy===null||!isFinite(D.xy))?"-":D.xy.toFixed(2),
+          (D.xSFt===null||!isFinite(D.xSFt))?"-":D.xSFt.toFixed(1)].map(san); }),
+        styles:{fontSize:6.4,cellPadding:1.1,lineColor:[205,215,228],lineWidth:0.15},
+        headStyles:{fillColor:[20,60,100],textColor:[255,255,255],fontSize:6.5},
+        columnStyles:{0:{cellWidth:20},1:{cellWidth:20,halign:"right"},2:{cellWidth:22,halign:"right"},
+                      3:{cellWidth:22,halign:"right"},4:{cellWidth:18,halign:"right"},
+                      5:{cellWidth:46},6:{cellWidth:16,halign:"right"},7:{cellWidth:16,halign:"right"}}});
+
+      var yR=Math.min(250,((doc.lastAutoTable&&doc.lastAutoTable.finalY)?doc.lastAutoTable.finalY:yT+20)+5);
+      doc.setDrawColor(200,212,228); doc.setLineWidth(0.3); doc.line(XL,yR,XR,yR);
+      var li=yR+4;
+      nt(XL,li,"NBR 8800:2024 6.6.5 e 6.7, ACI 318:2025 cap. 17, NBR 6118:2023 e AISC Design Guide 1 (2024).  sigma_c,Rd = 0,85.fck/gc.raiz(A2/A1) <= 1,7.fck/gc"+
+         (G.capAtiva?"  (teto ativo)":"")+".  Balancos m = "+G.mB.toFixed(1).replace(".",",")+
+         " mm e n = "+G.nB.toFixed(1).replace(".",",")+" mm.",120,130,150,5.4); li+=3.5;
+      nt(XL,li,"Espessura: MSd = "+G.MplMax.toFixed(2).replace(".",",")+" kN.cm/cm ("+G.MplQuem+
+         ")  ->  tp >= "+G.tpNec.toFixed(2).replace(".",",")+" mm; minimo de pratica "+
+         G.tpMinPrat.toFixed(0)+" mm  ->  adotada "+G.tp.toFixed(1).replace(".",",")+" mm"+
+         (G.okTp?".":"  (!) A ESPESSURA INFORMADA NAO ATENDE."),
+         G.okTp?120:150,G.okTp?130:60,G.okTp?150:45,5.4); li+=3.5;
+      nt(XL,li,"Chumbador: Ft,Sd = "+G.FtSd.toFixed(1).replace(".",",")+" kN contra Ft,Rd = "+
+         G.FtAco.toFixed(1).replace(".",",")+" kN no aco ("+G.govAco+"), r = "+
+         G.rAco.toFixed(3).replace(".",",")+".  Tabela 18 da NBR 8800: "+
+         (G.T18ok?"disposicoes atendidas - os estados-limites do concreto ficam dispensados."
+                 :"(!) NAO atendidas - o concreto tem de ser verificado pelo ACI."),
+         G.T18ok?120:150,G.T18ok?130:60,G.T18ok?150:45,5.4); li+=3.5;
+      nt(XL,li,"ACI: cone "+G.Ncbg.toFixed(1).replace(".",",")+" kN (r "+G.rCone.toFixed(3).replace(".",",")+
+         "), arrancamento "+G.Npn.toFixed(1).replace(".",",")+" kN (r "+G.rPull.toFixed(3).replace(".",",")+
+         ")"+(G.sbAplica?(", ruptura lateral "+G.Nsb.toFixed(1).replace(".",",")+" kN (r "+G.rSb.toFixed(3).replace(".",",")+")"):"")+
+         ", combinados "+G.intConc.toFixed(3).replace(".",",")+".",
+         (G.okCone&&G.okPull&&G.okSb&&G.okIntConc)?120:150,
+         (G.okCone&&G.okPull&&G.okSb&&G.okIntConc)?130:60,
+         (G.okCone&&G.okPull&&G.okSb&&G.okIntConc)?150:45,5.4); li+=3.5;
+      if(G.AstV>0){
+        nt(XL,li,"(!) O cone de concreto nao passa. Prever armadura suplementar (so vale para chumbador de pre-concretagem): As = "+
+           G.AstV.toFixed(2).replace(".",",")+" cm2, ou seja "+G.nBar125+" barras 12,5 mm ou "+
+           G.nBar160+" barras 16 mm, a menos de hef/2 = "+(G.hef/2).toFixed(0)+
+           " mm do chumbador. Pode ser a armadura do proprio bloco.",150,60,45,5.4); li+=3.5;
+      }
+      nt(XL,li,"Cortante por "+G.Vmec+": VRd = "+G.VmecRd.toFixed(1).replace(".",",")+" kN, r = "+
+         G.rV.toFixed(3).replace(".",",")+".  Flexao obliqua com alfa = "+G.alfa.toFixed(1).replace(".",",")+
+         ": soma das potencias = "+G.rObl.toFixed(3).replace(".",",")+".",
+         (G.okV&&G.okObl)?120:150,(G.okV&&G.okObl)?130:60,(G.okV&&G.okObl)?150:45,5.4); li+=3.5;
+      nt(XL,li,"Solda pilar-placa: Nt,mesa = "+G.Ntmesa.toFixed(1).replace(".",",")+
+         " kN  ->  perna >= "+G.pernaNec.toFixed(1).replace(".",",")+" mm (minima de norma "+
+         G.pernaMin.toFixed(0)+" mm)"+(G.pernaFilete?", filete resolve.":"  (!) avaliar penetracao total."),
+         120,130,150,5.4); li+=3.5;
+      nt(XL,li,"FORA DO ESCOPO: dimensionamento do bloco pela NBR 6118 (flexao, cisalhamento, puncao, fissuracao), placa enrijecida, base embutida,",150,60,45,5.4); li+=3.5;
+      nt(XL,li,"fadiga, sismo, chumbador protendido e ancoragem quimica de pos-concretagem, cuja resistencia tem de vir de ensaio do fabricante.",120,130,150,5.4);
 
     } else if(G.tipo==="chapasimples"){
       if(G.MEM&&G.MEM.length){
