@@ -1049,6 +1049,7 @@ const ICON_FUNDACAO='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" 
 const ICON_PARAFUSO='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 24 l3.5 -6 h7 l3.5 6 l-3.5 6 h-7 Z"/><path d="M18 20.5 h20 v7 H18 Z"/><path d="M26 20.5 v7 M29.5 20.5 v7 M33 20.5 v7 M36.5 20.5 v7" stroke-width="1.3"/><path d="M38 18 h4.5 v12 H38 Z"/></svg>';
 const ICON_SOLDA='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M6 34 h36 v7 H6 Z"/><path d="M20 7 h8 v27 h-8 Z"/><path d="M20 34 L12 34 L20 26 Z" fill="currentColor" fill-opacity="0.22"/><path d="M28 34 L36 34 L28 26 Z" fill="currentColor" fill-opacity="0.22"/><path d="M13 31 l2 2 M16 29 l2 2 M31 29 l2 2 M34 31 l2 2" stroke-width="1.2"/></svg>';
 const ICON_GUSSET='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M9 4 v40"/><path d="M9 11 h35"/><path d="M13 15 h17 L13 32 Z" stroke-width="2.2" fill="currentColor" fill-opacity="0.12"/><path d="M19 15 L42 38 M15 21 L38 44" stroke-width="2.2"/><circle cx="21" cy="23" r="1.5" fill="currentColor" stroke="none"/><circle cx="26" cy="28" r="1.5" fill="currentColor" stroke="none"/></svg>';
+const ICON_CHAPATOPO='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M8 4 v40"/><path d="M14 6 v36" stroke-width="3.4"/><path d="M17 13 h25 M17 35 h25" stroke-width="2.4"/><path d="M17 13 v22" stroke-width="2"/><path d="M5 9 h12 M5 17 h12 M5 31 h12 M5 39 h12" stroke-width="2.2"/><path d="M30 22 a6 6 0 1 1 0 4" stroke-width="2"/><path d="M28 24 l2 2 2 -2" stroke-width="2"/></svg>';
 const ICON_SHEARTAB='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M8 4 v40"/><path d="M14 15 h12 v20 H14 Z" stroke-width="2.2"/><path d="M14 15 v20" stroke-width="3.2"/><circle cx="20" cy="20" r="1.6" fill="currentColor" stroke="none"/><circle cx="20" cy="25" r="1.6" fill="currentColor" stroke="none"/><circle cx="20" cy="30" r="1.6" fill="currentColor" stroke="none"/><path d="M26 13 h16 M26 37 h16" stroke-width="2.2"/><path d="M33 3 v8 M30 8.5 l3 3 3 -3" stroke-width="2.2"/></svg>';
 const ICON_CHAPATRAC='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M3 21 h19 v6 H3 Z"/><path d="M26 21 h19 v6 H26 Z"/><path d="M13 15 h22 v18 H13 Z"/><circle cx="18" cy="20" r="1.6" fill="currentColor"/><circle cx="18" cy="28" r="1.6" fill="currentColor"/><circle cx="30" cy="20" r="1.6" fill="currentColor"/><circle cx="30" cy="28" r="1.6" fill="currentColor"/><path d="M3 10 h-0 M8 38 h-5 M8 38 l3 -3 M8 38 l3 3" stroke-width="1.6"/><path d="M40 38 h5 M45 38 l-3 -3 M45 38 l-3 3" stroke-width="1.6"/></svg>';
 const ICON_ALAVANCA='<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M21 4 v20 M27 4 v20"/><path d="M6 24 q7 -3 18 -3 q11 0 18 3 v6 q-7 -3 -18 -3 q-11 0 -18 3 Z"/><circle cx="13" cy="15" r="2.6"/><circle cx="35" cy="15" r="2.6"/><path d="M13 17.6 v14 M35 17.6 v14" stroke-width="1.6"/><path d="M7 42 v-6 M4 39 l3 -3 3 3" stroke-width="1.6"/><path d="M41 42 v-6 M38 39 l3 -3 3 3" stroke-width="1.6"/></svg>';
@@ -1163,7 +1164,7 @@ const ICON_POR_CALC={
   alavanca_tracao:ICON_ALAVANCA, excentrica_corte:ICON_EXCENTRICA,
   solda_filete_chanfro:ICON_SOLDA, gusset:ICON_GUSSET,
   chapa_simples_pilar:ICON_SHEARTAB,
-  placa_base:ICON_PLACABASE
+  placa_base:ICON_PLACABASE, chapa_topo:ICON_CHAPATOPO
 };
 function icon(e){
   if(!e) return ICON_GENERICO;
@@ -15694,6 +15695,378 @@ function pbACI(c){
 /* ==========================================================================
    A CALCULADORA
    ========================================================================== */
+/* ============================================================================
+   LIGAÇÃO DE MOMENTO VIGA–PILAR COM CHAPA DE TOPO ESTENDIDA
+   ----------------------------------------------------------------------------
+   Método das linhas de escoamento do AISC Design Guide 4 (2ª ed.) e Design
+   Guide 16, com as resistências de parafuso, solda e chapa da ABNT NBR 8800.
+   Hipótese de CHAPA ESPESSA: a chapa é dimensionada para não haver efeito
+   alavanca, e os parafusos trabalham com a tração nominal. Quando a chapa
+   informada é mais fina que a espessura que dispensa a alavanca, a
+   calculadora avisa e manda para a calculadora de Efeito Alavanca.
+   Unidades internas: kN, cm, kN/cm².
+   ========================================================================== */
+var CT_TIPOS={
+  "4E" :{t:"4E — estendida, 4 parafusos na tração, sem nervura"},
+  "4ES":{t:"4ES — estendida, 4 parafusos na tração, com nervura na extensão"}
+};
+
+/* Fator Yp da chapa de topo (mecanismo de linhas de escoamento).
+   Todas as distâncias em cm. Retorna {Yp, s, caso}.                      */
+function ctYp(tipo,bp,g,pfo,pfi,h0,h1,de){
+  var s=0.5*Math.sqrt(bp*g);
+  var pfiE=Math.min(pfi,s);
+  var Yp,caso="";
+  if(tipo==="4E"){
+    Yp=bp/2*(h1*(1/pfiE+1/s)+h0*(1/pfo)-0.5)+2/g*(h1*(pfiE+s));
+    caso="4E (DG16 Tab. 6.1)";
+  } else {
+    if(de<=s){
+      Yp=bp/2*(h1*(1/pfiE+1/s)+h0*(1/s+1/(2*de)))+2/g*(h1*(pfiE+s)+h0*(de+pfo));
+      caso="4ES caso 1, de ≤ s (DG4 Tab. 3.1)";
+    } else {
+      Yp=bp/2*(h1*(1/pfiE+1/s)+h0*(1/s+1/pfo))+2/g*(h1*(pfiE+s)+h0*(s+pfo));
+      caso="4ES caso 2, de > s (DG4 Tab. 3.1)";
+    }
+  }
+  return {Yp:Yp,s:s,pfiE:pfiE,caso:caso};
+}
+
+/* Fator Yc da mesa do pilar.  enr = enrijecedores alinhados às mesas da viga. */
+function ctYc(enr,bcf,g,pfo,pfi,tfb,h0,h1){
+  var s=0.5*Math.sqrt(bcf*g);
+  var c=pfo+pfi+tfb;
+  var Yc;
+  if(!enr){
+    Yc=bcf/2*(h1/s+h0/s)+2/g*(h1*(s+3*c/4)+h0*(s+c/4)+c*c/2)+g/2;
+  } else {
+    var psi=pfi, pso=pfo;
+    Yc=bcf/2*(h1*(1/s+1/psi)+h0*(1/s+1/pso))+2/g*(h1*(s+psi)+h0*(s+pso));
+  }
+  return {Yc:Yc,s:s,c:c};
+}
+
+function chapaTopoCalc(){
+  var GA1=1.10, GA2=1.35, GW2=1.35, E=20000;
+
+  /* ===================== 1. ENTRADAS ===================== */
+  var Msd=num("ctMsd"), Vsd=num("ctVsd"), Nsd=num("ctNsd");
+  if(!isFinite(Nsd)) Nsd=0;
+  var tipo=selv("ctTipo","4E");
+  var d=num("ctD"), bf=num("ctBf"), tf=num("ctTf"), tw=num("ctTw");
+  var aV=selv("ctAcoV","A572G50"), AV=csAco(aV);
+  var aCh=selv("ctAcoCh","A36"), ACH=csAco(aCh);
+  var bpIn=num("ctBp"), tpIn=num("ctTp");
+  var g=num("ctG"), pfo=num("ctPfo"), pfi=num("ctPfi"), de=num("ctDe");
+  var espV=selv("ctEspec","ISO88"), ESP=pfEspec(espV);
+  var diaV=selv("ctDiam","AUTO");
+  var roscaV=selv("ctRosca","N");
+  var bcf=num("ctBcf"), tcf=num("ctTcf"), twc=num("ctTwc"), dc=num("ctDc");
+  var aP=selv("ctAcoP","A572G50"), AP=csAco(aP);
+  var enrV=selv("ctEnr","NAO"), enr=(enrV==="SIM");
+  var posV=selv("ctPos","MEIO");
+  var sMesa=selv("ctSoldaMesa","CJP");
+  var eV=selv("ctElet","E70"), ELE=csElet(eV);
+
+  if(!reqOK([{id:"ctMsd",v:Msd,gt:0,lt:1e5},{id:"ctVsd",v:Vsd,min:0,lt:1e5},
+             {id:"ctD",v:d,gt:50,lt:3000},{id:"ctBf",v:bf,gt:30,lt:1500},
+             {id:"ctTf",v:tf,gt:0,lt:200},{id:"ctTw",v:tw,gt:0,lt:200},
+             {id:"ctG",v:g,gt:0,lt:1500},{id:"ctPfo",v:pfo,gt:0,lt:500},
+             {id:"ctPfi",v:pfi,gt:0,lt:500},{id:"ctDe",v:de,gt:0,lt:500},
+             {id:"ctBcf",v:bcf,gt:0,lt:2000},{id:"ctTcf",v:tcf,gt:0,lt:200},
+             {id:"ctTwc",v:twc,gt:0,lt:200},{id:"ctDc",v:dc,gt:0,lt:3000}])) return null;
+  if(!(isFinite(bpIn)&&bpIn>0)) bpIn=0;
+  if(!(isFinite(tpIn)&&tpIn>0)) tpIn=0;
+  if(espV==="OUTRO"||aV==="OUTRO"||aCh==="OUTRO"||aP==="OUTRO"){
+    CALC_ERRO="Nesta calculadora escolha aços e parafusos da lista (a opção OUTRO não está disponível)."; return null; }
+
+  /* cm */
+  var dC=d/10, bfC=bf/10, tfC=tf/10, twC=tw/10, gC=g/10, pfoC=pfo/10, pfiC=pfi/10, deC=de/10;
+  var bcfC=bcf/10, tcfC=tcf/10, twcC=twc/10, dcC=dc/10;
+  var fyb=AV.fy, fyp=ACH.fy, fup=ACH.fu, fyc=AP.fy, fuc=AP.fu, fub=ESP.fub;
+
+  /* Largura da chapa: proposta bf + 25 mm, o máximo que o DG 16 deixa entrar no Yp. */
+  var bp=(bpIn>0)?bpIn:(bf+25);
+  var bpEf=Math.min(bp,bf+25);
+  var bpC=bpEf/10;
+
+  /* Braços: distâncias do eixo da mesa comprimida às linhas de parafusos. */
+  var h0=dC-tfC/2+pfoC;
+  var h1=dC-1.5*tfC-pfiC;
+  var hEnt=dC-tfC;                         /* braço entre mesas */
+  var MsdE=Msd+Math.max(0,Nsd)*(hEnt/100)/2;
+  var Ffu=Msd*100/hEnt+Math.max(0,Nsd)/2;  /* kN, força na mesa */
+
+  /* ===================== 2. PARAFUSOS ===================== */
+  var coefV=(roscaV==="N")?0.45:0.56;
+  function boltCap(D){
+    var db=D.mm/10, Ab=Math.PI*db*db/4;
+    var FtRd=0.75*Ab*fub/GA2;
+    var FvRd=coefV*Ab*fub/GA2;
+    var MrdB=2*FtRd*(h0+h1)/100;          /* kNm */
+    return {D:D,db:db,Ab:Ab,FtRd:FtRd,FvRd:FvRd,MrdB:MrdB};
+  }
+  var cands=PF_DIAM.filter(function(D){
+    return (ESP.sis==="amb"||D.sis===ESP.sis)&&D.mm>=ESP.dmin-0.05&&D.mm<=ESP.dmax+0.05&&D.mm>=12; });
+  var B=null,i;
+  if(diaV==="AUTO"){
+    for(i=0;i<cands.length;i++){
+      var bc=boltCap(cands[i]);
+      if(bc.MrdB>=MsdE-1e-9&&4*bc.FvRd>=Vsd-1e-9){ B=bc; break; }
+    }
+    if(!B) B=boltCap(cands[cands.length-1]);
+  } else {
+    B=boltCap(pfDiam(diaV));
+  }
+  var db=B.db, dbMm=B.D.mm, dh=db+0.15;   /* furo padrão: db + 1,5 mm (cm) */
+  var rBt=MsdE/B.MrdB;
+  var nbV=4;                               /* parafusos da mesa comprimida resistem ao cortante (DG 4) */
+  var VrdB=nbV*B.FvRd;
+  var rBv=(VrdB>0)?Vsd/VrdB:0;
+  /* pressão de contato, chapa e mesa do pilar: 2,4·db·t·fu/γa2 por parafuso */
+  var tpTmp=0;
+
+  /* ===================== 3. CHAPA DE TOPO ===================== */
+  var YP=ctYp(tipo,bpC,gC,pfoC,pfiC,h0,h1,deC);
+  var Yp=YP.Yp;
+  var tpNecFlex=Math.sqrt(GA1*MsdE*100/(fyp*Yp))*10;          /* mm */
+  var tpNecEsp=Math.sqrt(1.11*GA1*B.MrdB*100/(fyp*Yp))*10;     /* mm, dispensa alavanca para a capacidade dos parafusos */
+  var tp;
+  var ESPS=[12.5,16,19,22.4,25,31.5,37.5,44.5,50,63,75];
+  if(tpIn>0) tp=tpIn;
+  else { tp=null; for(i=0;i<ESPS.length;i++) if(ESPS[i]>=Math.max(tpNecFlex,tpNecEsp)-1e-9){ tp=ESPS[i]; break; }
+         if(tp===null) tp=ESPS[ESPS.length-1]; }
+  var tpC=tp/10;
+  var MplRd=fyp*tpC*tpC*Yp/GA1/100;      /* kNm */
+  var rPl=MsdE/MplRd;
+  var espessa=(tp>=tpNecEsp-1e-6);
+
+  /* cisalhamento da extensão (só 4E: na 4ES a nervura leva) */
+  var VextSd=Ffu/2;
+  var VextEsc=0.60*fyp*bp/10*tpC/GA1;
+  var AnExt=(bp/10-2*(db+0.35))*tpC;
+  var VextRup=0.60*fup*AnExt/GA2;
+  var VextRd=Math.min(VextEsc,VextRup);
+  var rExt=(tipo==="4E")?VextSd/VextRd:0;
+
+  /* nervura (4ES) */
+  var tsNec=twC*fyb/fyp*10, tsAdot=null;
+  for(i=0;i<CS_ESP.length;i++) if(CS_ESP[i]>=tsNec-1e-9){ tsAdot=CS_ESP[i]; break; }
+  var hst=pfo+de, Lst=hst/Math.tan(30*Math.PI/180);
+
+  /* pressão de contato */
+  var FcPl=2.4*db*tpC*fup/GA2, FcCf=2.4*db*tcfC*fuc/GA2;
+  var FcRd=Math.min(FcPl,FcCf);
+  var rFc=(FcRd>0)?(Vsd/nbV)/FcRd:0;
+
+  /* ===================== 4. PILAR ===================== */
+  var YC=ctYc(enr,bcfC,gC,pfoC,pfiC,tfC,h0,h1);
+  var McfRd=fyc*tcfC*tcfC*YC.Yc/GA1/100;
+  var rCf=MsdE/McfRd;
+  var tcfNec=Math.sqrt(GA1*MsdE*100/(fyc*YC.Yc))*10;
+
+  var k=tcfC+0.6;                          /* face externa da mesa ao pé da solda alma-mesa, estimado tf + 6 mm */
+  var lb=tfC+2*0.8+2*tpC;                  /* DG 4: N = tfb + 2w + 2tp, w ~ 8 mm */
+  var noTopo=(posV==="TOPO");
+  var RwyRd=(noTopo?(2.5*k+lb):(5*k+lb))*fyc*twcC/GA1;
+  var rWy=Ffu/RwyRd;
+  var lbd=lb/dcC;
+  var RwcRd;
+  if(!noTopo) RwcRd=0.66*twcC*twcC*(1+3*lbd*Math.pow(twcC/tcfC,1.5))*Math.sqrt(E*fyc*tcfC/twcC)/GA1;
+  else if(lbd<=0.2) RwcRd=0.33*twcC*twcC*(1+3*lbd*Math.pow(twcC/tcfC,1.5))*Math.sqrt(E*fyc*tcfC/twcC)/GA1;
+  else RwcRd=0.33*twcC*twcC*(1+(4*lbd-0.2)*Math.pow(twcC/tcfC,1.5))*Math.sqrt(E*fyc*tcfC/twcC)/GA1;
+  var rWc=Ffu/RwcRd;
+  var VpzRd=0.60*fyc*dcC*twcC/GA1;
+  var rPz=Ffu/VpzRd;
+  var colLocalOK=(rWy<=1&&rWc<=1);
+  /* enrijecedor: leva a diferença entre a força na mesa e o menor dos resistentes locais */
+  var RlocMin=Math.min(RwyRd,RwcRd);
+  var FstSd=Math.max(0,Ffu-RlocMin);
+  var AstNec=FstSd*GA1/fyc;                 /* cm2, par de enrijecedores */
+  var bst=(bcf-twc)/2/10;                   /* cm, largura de cada enrijecedor */
+  var tstNec=Math.max(AstNec/(2*Math.max(bst,0.1)), tfC/2, bst*Math.sqrt(fyc/E)/0.56)*10;
+  var tstAdot=null; for(i=0;i<CS_ESP.length;i++) if(CS_ESP[i]>=tstNec-1e-9){ tstAdot=CS_ESP[i]; break; }
+  var tdNec=Math.max(0,(Ffu*GA1/(0.60*fyc*dcC)-twcC))*10;  /* chapa de reforço da alma */
+
+  /* ===================== 5. SOLDAS ===================== */
+  var fw=ELE.fw;
+  var LwF=(2*bf-tw)/10;                     /* cm, filete dos dois lados da mesa */
+  var bFnec=Math.max(Ffu*GW2/(0.60*0.707*LwF*fw), Ffu*GA1/(0.60*LwF*Math.min(fyb,fyp)))*10;
+  var bF=null; for(i=0;i<CS_PERNAS.length;i++) if(CS_PERNAS[i]>=bFnec-1e-9){ bF=CS_PERNAS[i]; break; }
+  var filMesaOK=(bF!==null&&bF<=Math.min(tf,tp)+1e-9&&bF<=16);
+  var LwA=2*(d-2*tf)/10;                    /* cm, alma dos dois lados */
+  var bAnec=Math.max(Vsd*GW2/(0.60*0.707*LwA*fw), Vsd*GA1/(0.60*LwA*Math.min(fyb,fyp)))*10;
+  var bAmin=csPernaMin(Math.min(tw,tp));
+  var bA=null; for(i=0;i<CS_PERNAS.length;i++) if(CS_PERNAS[i]>=Math.max(bAnec,bAmin)-1e-9){ bA=CS_PERNAS[i]; break; }
+
+  /* ===================== 6. GEOMETRIA ===================== */
+  var gMin=3*dbMm, okG=(g>=gMin-1e-6)&&(g<=bf-2*1.25*dbMm+1e-6);
+  var pfMin=dbMm+12.7, okPf=(pfo>=pfMin-1e-6&&pfi>=pfMin-1e-6);
+  var deMin=1.25*dbMm, okDe=(de>=deMin-1e-6);
+  var okBp=(bp<=bf+25+1e-6);
+  var okGeo=okG&&okPf&&okDe;
+
+  /* ===================== 7. VEREDITOS ===================== */
+  var okBt=(rBt<=1), okBv=(rBv<=1), okPl=(rPl<=1), okExt=(rExt<=1), okFc=(rFc<=1);
+  var okCf=(rCf<=1);
+  var okLoc=enr?true:colLocalOK;
+  var okPz=(rPz<=1);
+  var okSolda=(sMesa==="CJP")?true:filMesaOK;
+  var okTudo=okBt&&okBv&&okPl&&okExt&&okFc&&okCf&&okLoc&&okGeo&&okSolda&&espessa;
+
+  function vt(x,dd){
+    if(x===null||x===undefined||!isFinite(x)) return "—";
+    var s=x.toFixed(dd===undefined?2:dd),pt=s.split("."),ii=pt[0],sg="";
+    if(ii.charAt(0)==="-"){sg="-";ii=ii.slice(1);}
+    ii=ii.replace(/\B(?=(\d{3})+(?!\d))/g,".");
+    return sg+ii+(pt[1]?(","+pt[1]):"");
+  }
+  function st(ok){ return ok?"APROVADO":"REPROVADO"; }
+  var nomeB=B.D.t+" "+ESP.t.replace(/ —.*/,"");
+
+  var MEM=[
+   ["1","Esforços na ligação","Msd + N·(d − tf)/2 quando a viga está tracionada",
+     "Msd,ef = "+vt(MsdE,1)+" kNm   ·   Ffu = "+vt(Ffu,1)+" kN","Vsd = "+vt(Vsd,1)+" kN","—"],
+   ["1","Braços das linhas de parafusos","h0 = d − tf/2 + pfo   ·   h1 = d − 3tf/2 − pfi",
+     "h0 = "+vt(h0*10,1)+" mm   ·   h1 = "+vt(h1*10,1)+" mm",CT_TIPOS[tipo].t,"—"],
+   ["2","PARAFUSOS — tração (sem alavanca)","Mrd = 2·Ft,Rd·(h0 + h1)   ·   Ft,Rd = 0,75·Ab·fub/γa2",
+     vt(B.MrdB,1)+" kNm   (Ft,Rd = "+vt(B.FtRd,1)+" kN, "+nomeB+")","Msd,ef / Mrd = "+vt(rBt,3),st(okBt)],
+   ["2","PARAFUSOS — cortante","4 parafusos da mesa comprimida   ·   Fv,Rd = "+(roscaV==="N"?"0,45":"0,56")+"·Ab·fub/γa2",
+     vt(VrdB,1)+" kN","Vsd / Vrd = "+vt(rBv,3),st(okBv)],
+   ["2","Pressão de contato","2,4·db·t·fu/γa2 na chapa e na mesa do pilar",
+     vt(FcRd,1)+" kN por parafuso","Vsd/4 / Fc,Rd = "+vt(rFc,3),st(okFc)],
+   ["3","CHAPA — linhas de escoamento",YP.caso+"   ·   s = ½√(bp·g) = "+vt(YP.s*10,1)+" mm",
+     "Yp = "+vt(Yp*10,0)+" mm","bp efetivo "+vt(bpEf,0)+" mm","—"],
+   ["3","CHAPA — flexão","Mpl,Rd = fy·tp²·Yp/γa1",
+     vt(MplRd,1)+" kNm com tp = "+vt(tp,1)+" mm","Msd,ef / Mpl,Rd = "+vt(rPl,3)+"   ·   tp,nec = "+vt(tpNecFlex,1)+" mm",st(okPl)],
+   ["3","CHAPA ESPESSA (dispensa alavanca)","tp ≥ √(1,11·γa1·Mrd,paraf/(fy·Yp))",
+     "tp,nec = "+vt(tpNecEsp,1)+" mm","tp = "+vt(tp,1)+" mm",espessa?"APROVADO":"VERIFICAR"],
+   ["3","Extensão — cisalhamento"+(tipo==="4ES"?" (não se aplica: nervura)":""),"Ffu/2 ≤ min(0,60·fy·bp·tp/γa1 ; 0,60·fu·An/γa2)",
+     vt(VextRd,1)+" kN","Ffu/2 = "+vt(VextSd,1)+" kN",(tipo==="4E")?st(okExt):"—"],
+   ["4","PILAR — flexão da mesa",(enr?"com":"sem")+" enrijecedores   ·   Mcf,Rd = fyc·tcf²·Yc/γa1   ·   Yc = "+vt(YC.Yc*10,0)+" mm",
+     vt(McfRd,1)+" kNm","Msd,ef / Mcf,Rd = "+vt(rCf,3)+"   ·   tcf,nec = "+vt(tcfNec,1)+" mm",st(okCf)],
+   ["4","PILAR — escoamento local da alma",(noTopo?"(2,5k + lb)":"(5k + lb)")+"·fy·tw/γa1  (NBR 8800 5.7.3)",
+     vt(RwyRd,1)+" kN","Ffu / R = "+vt(rWy,3),enr?"—":st(rWy<=1)],
+   ["4","PILAR — enrugamento da alma","NBR 8800 5.7.4",vt(RwcRd,1)+" kN","Ffu / R = "+vt(rWc,3),enr?"—":st(rWc<=1)],
+   ["4","PILAR — enrijecedores","par alinhado à mesa comprimida e à tracionada",
+     enr?("t ≥ "+vt(tstNec,1)+" mm → "+(tstAdot!==null?vt(tstAdot,2)+" mm":"—")):"não previstos",
+     enr?("F no enrijecedor = "+vt(FstSd,1)+" kN"):(colLocalOK?"dispensáveis":"NECESSÁRIOS"),enr?"APROVADO":(colLocalOK?"APROVADO":"REPROVADO")],
+   ["4","PILAR — painel de alma (cortante)","0,60·fy·dc·tw/γa1 contra Ffu (ligação de um lado)",
+     vt(VpzRd,1)+" kN","Ffu / Vrd = "+vt(rPz,3)+(okPz?"":"   ·   chapa de reforço ≥ "+vt(tdNec,1)+" mm"),okPz?"APROVADO":"VERIFICAR"],
+   ["5","SOLDA mesa–chapa",(sMesa==="CJP")?"penetração total: resistência do metal base":"filete dos dois lados, Lw = 2bf − tw",
+     (sMesa==="CJP")?"CJP":("b ≥ "+vt(bFnec,1)+" mm → "+(bF!==null?bF+" mm":"—")),(sMesa==="CJP")?"recomendada pelo DG 4":"b ≤ tf e ≤ 16 mm",
+     (sMesa==="CJP")?"APROVADO":st(filMesaOK)],
+   ["5","SOLDA alma–chapa","filete dos dois lados, cortante na alma inteira",
+     "b ≥ "+vt(Math.max(bAnec,bAmin),1)+" mm → "+(bA!==null?bA+" mm":"—"),"perna mínima "+vt(bAmin,0)+" mm","APROVADO"],
+   ["6","Geometria","g ≥ 3db · pf ≥ db + 12,7 · de ≥ 1,25db · bp ≤ bf + 25",
+     "g "+vt(g,0)+" · pfo "+vt(pfo,0)+" · pfi "+vt(pfi,0)+" · de "+vt(de,0)+" mm",
+     "g,mín "+vt(gMin,0)+" · pf,mín "+vt(pfMin,1)+" · de,mín "+vt(deMin,1)+" mm"+(okBp?"":"   ·   bp acima de bf + 25 mm: o excesso não entra no Yp"),st(okGeo)]
+  ];
+  var nR=0,nV=0; MEM.forEach(function(m){ if(m[5]==="REPROVADO")nR++; else if(m[5]==="VERIFICAR")nV++; });
+
+  var OUT=[
+    {sec:"MEMORIAL DE CÁLCULO — entrada · equação · resultado · critério · status"},
+    {k:"VEREDITO",v:CT_TIPOS[tipo].t.replace(/ —.*/,"")+"   ·   chapa "+vt(bp,0)+" × "+vt(tp,1)+" mm "+ACH.t.replace(/ \/.*/,"")+
+       "   ·   8 × "+nomeB+"   ·   "+(okTudo?"✓ ligação aprovada":"⚠ "+nR+" reprovada(s), "+nV+" a verificar"),hi:!okTudo}
+  ].concat(MEM.map(function(m){
+      var lb2=({APROVADO:"✓ APROVADO",REPROVADO:"⚠ REPROVADO",VERIFICAR:"○ A VERIFICAR","—":"—"})[m[5]];
+      return {k:m[0]+".  "+m[1],v:m[3]+"   ‖   "+m[4]+"   ‖   "+lb2,hi:(m[5]==="REPROVADO")};
+  })).concat([
+    {sec:"1 — RESPOSTA"},
+    {k:"Chapa de topo",v:vt(bp,0)+" × "+vt(dC*10+pfo+de+pfo+de,0)+" × "+vt(tp,1)+" mm, "+ACH.t+
+       (tipo==="4ES"?("   ·   nervura "+(tsAdot!==null?vt(tsAdot,2):"—")+" mm, altura "+vt(hst,0)+" × comprimento "+vt(Lst,0)+" mm"):""),hi:true},
+    {k:"Parafusos",v:"8 × "+nomeB+" — 4 acima e 4 abaixo, gabarito g = "+vt(g,0)+" mm, pfo = "+vt(pfo,0)+" mm, pfi = "+vt(pfi,0)+" mm"+
+       "   ·   furo padrão "+vt(dh*10,1)+" mm"+(espV==="ISO88"||espV==="ISO109"||espV==="A325"||espV==="A490"?"   ·   protendidos (ligação de momento)":""),hi:true},
+    {k:"Soldas",v:"mesa–chapa: "+(sMesa==="CJP"?"penetração total":(bF!==null?("filete "+bF+" mm dos dois lados"):"filete não resolve — usar penetração total"))+
+       "   ·   alma–chapa: filete "+(bA!==null?bA:"—")+" mm dos dois lados, eletrodo "+ELE.t},
+    {k:"Pilar",v:(enr?("enrijecedores "+(tstAdot!==null?vt(tstAdot,2):"—")+" mm, par em cada mesa da viga"):
+       (colLocalOK?"sem enrijecedores (alma passa)":"⚠ a alma não passa sem enrijecedores: marque SIM"))+
+       (okCf?"":"   ·   ⚠ mesa do pilar não passa à flexão (tcf,nec "+vt(tcfNec,1)+" mm)")+
+       (okPz?"":"   ·   painel de alma: chapa de reforço ≥ "+vt(tdNec,1)+" mm ou enrijecedor diagonal"),hi:!(okCf&&okLoc)},
+    {sec:"2 — POR QUE CHAPA ESPESSA"},
+    {k:"Hipótese",v:"Com a chapa acima de "+vt(tpNecEsp,1)+" mm, as linhas de escoamento da chapa resistem mais que os parafusos e o efeito alavanca não aparece: cada parafuso trabalha com a tração nominal e Mrd = 2·Ft,Rd·(h0 + h1). Abaixo disso a chapa dobra antes, as bordas encostam e somam força de alavanca aos parafusos. Nesse caso use a calculadora de Efeito Alavanca, ou engrosse a chapa."},
+    {sec:"3 — O QUE ESTA CALCULADORA NÃO RESOLVE"},
+    {k:"Fora do escopo",v:"Chapa de topo com 8 parafusos na tração (8E/8ES), ligação em mesa de pilar com chapa de topo no topo do pilar com momento de duas vigas, fadiga, sismo (exigências do AISC 358) e a verificação da viga e do pilar como barras. A flambagem da alma do pilar por compressão só se aplica com forças nas duas mesas (ligação dos dois lados)."}
+  ]);
+
+  OUT.geo={tipo:"chapatopo",tipoT:CT_TIPOS[tipo].t,tipoLig:tipo,Msd:Msd,MsdE:MsdE,Vsd:Vsd,Nsd:Nsd,Ffu:Ffu,
+    d:d,bf:bf,tf:tf,tw:tw,bp:bp,tp:tp,g:g,pfo:pfo,pfi:pfi,de:de,h0:h0*10,h1:h1*10,
+    dbMm:dbMm,nomeB:nomeB,dc:dc,bcf:bcf,tcf:tcf,twc:twc,enr:enr,tstAdot:tstAdot,
+    hst:hst,Lst:Lst,tsAdot:tsAdot,sMesa:sMesa,bF:bF,bA:bA,okTudo:okTudo,
+    MrdB:B.MrdB,MplRd:MplRd,McfRd:McfRd,MEM:MEM,nRep:nR,nVer:nV};
+  return OUT;
+}
+
+/* ---------------------------------------------------------------------------
+   CROQUI — à esquerda a elevação (pilar, chapa, viga, as quatro linhas de
+   parafusos e os braços h0/h1); à direita a vista da chapa com o gabarito.
+   ------------------------------------------------------------------------- */
+function chapaTopoCroqui(G){
+  var W=132, H=112, D=Desenho(W,H);
+  var CAZ=[25,55,90], CCOT=[30,90,170], CVM=[200,60,40], CCH=[214,221,230], CCHL=[70,80,95],
+      CGR=[120,132,150], CPL=[200,70,60], CPLF=[246,214,210];
+  function nf(x,dd){ if(x===null||x===undefined||!isFinite(x)) return "—"; return x.toFixed(dd===undefined?0:dd).replace(".",","); }
+  D.txt(W/2,7,"CHAPA DE TOPO "+G.tipoLig+"   ·   "+nf(G.bp)+" × "+nf(G.tp,1)+" mm   ·   8 × "+G.nomeB,{c:CAZ,fs:7.0,al:"center",b:true});
+  D.txt(W/2,12.5,"Msd,ef = "+nf(G.MsdE,1)+" kNm   ·   Mrd parafusos "+nf(G.MrdB,1)+"   ·   chapa "+nf(G.MplRd,1)+"   ·   mesa do pilar "+nf(G.McfRd,1)+" kNm",
+        {c:(G.okTudo?[0,110,80]:CVM),fs:5.6,al:"center"});
+
+  /* ---- elevação, escala pela altura total da chapa ---- */
+  var hTot=G.d+2*(G.pfo+G.de);
+  var y0=22, hEl=80, e=hEl/(hTot*1.25);
+  var xF=34;                                /* face da mesa do pilar */
+  function Y(v){ return y0+(hTot*0.125+v)*e; } /* v = 0 no topo da chapa */
+  var tcfD=Math.max(1.6,G.tcf*e), dcD=Math.min(22,G.dc*e);
+  D.txt(xF-dcD/2,19.5,"ELEVAÇÃO",{c:CGR,fs:5.4,al:"center",b:true});
+  D.ret(xF-dcD,y0,dcD,hEl,{f:CCH,c:CCHL,e:0.4});
+  D.ret(xF-tcfD,y0,tcfD,hEl,{f:[180,190,205],c:CCHL,e:0.3});
+  D.ret(xF-dcD,y0,tcfD,hEl,{f:[180,190,205],c:CCHL,e:0.3});
+  var tpD=Math.max(1.4,G.tp*e);
+  D.ret(xF,Y(0),tpD,hTot*e,{f:CPLF,c:CPL,e:0.45});
+  var yTopV=G.pfo+G.de, yBotV=yTopV+G.d, Lb=48;
+  D.ret(xF+tpD,Y(yTopV),Lb,G.d*e,{f:CCH,c:CCHL,e:0.4});
+  D.linha(xF+tpD,Y(yTopV+G.tf),xF+tpD+Lb,Y(yTopV+G.tf),{c:CCHL,e:0.35});
+  D.linha(xF+tpD,Y(yBotV-G.tf),xF+tpD+Lb,Y(yBotV-G.tf),{c:CCHL,e:0.35});
+  if(G.tipoLig==="4ES"){
+    var lst=Math.min(20,G.Lst*e);
+    D.poly([[xF+tpD,Y(0)],[xF+tpD,Y(yTopV)],[xF+tpD+lst,Y(yTopV)]],{c:CPL,e:0.4,fech:true,f:CPLF});
+    D.poly([[xF+tpD,Y(hTot)],[xF+tpD,Y(yBotV)],[xF+tpD+lst,Y(yBotV)]],{c:CPL,e:0.4,fech:true,f:CPLF});
+  }
+  if(G.enr){
+    D.linha(xF-dcD+tcfD,Y(yTopV+G.tf/2),xF-tcfD,Y(yTopV+G.tf/2),{c:[220,130,20],e:0.9});
+    D.linha(xF-dcD+tcfD,Y(yBotV-G.tf/2),xF-tcfD,Y(yBotV-G.tf/2),{c:[220,130,20],e:0.9});
+  }
+  var rows=[G.de, yTopV+G.tf+G.pfi, yBotV-G.tf-G.pfi, hTot-G.de];
+  rows.forEach(function(r){
+    D.linha(xF-tcfD-1.2,Y(r),xF+tpD+1.2,Y(r),{c:[20,20,20],e:0.7});
+  });
+  /* braços h0 e h1 a partir da mesa comprimida (embaixo) */
+  var yC=Y(yBotV-G.tf/2);
+  var xh0=xF+tpD+Lb+4, xh1=xh0+7;
+  D.cotaV(xh0,Y(rows[0]),yC,"h0 "+nf(G.h0));
+  D.cotaV(xh1,Y(rows[1]),yC,"h1 "+nf(G.h1));
+  D.seta(xF+tpD+Lb-6,Y(yTopV)-5,xF+tpD+Lb-6,Y(yTopV)-0.5,{c:CVM});
+  D.txt(xF+tpD+Lb-8,Y(yTopV)-6,"V "+nf(G.Vsd)+" kN",{c:CVM,fs:5.0,al:"right"});
+  D.txt(xF+tpD+Lb/2,Y(yTopV+G.d/2),"VIGA "+nf(G.d)+"×"+nf(G.bf),{c:CGR,fs:4.8,al:"center"});
+  D.txt(xF-dcD/2,y0+hEl+5,"PILAR",{c:CGR,fs:4.8,al:"center"});
+  D.txt(xF+tpD+1.5,Y(0)+3.2,"tp "+nf(G.tp,1),{c:CCOT,fs:5.0});
+
+  /* ---- vista da chapa ---- */
+  var xc=108, eV2=Math.min(60/hTot,26/G.bp);
+  var bpD=G.bp*eV2, hD=hTot*eV2, yv0=26;
+  D.txt(xc,19.5,"VISTA DA CHAPA",{c:CGR,fs:5.4,al:"center",b:true});
+  D.ret(xc-bpD/2,yv0,bpD,hD,{f:CPLF,c:CPL,e:0.45});
+  function YV(v){ return yv0+v*eV2; }
+  D.ret(xc-G.bf*eV2/2,YV(yTopV),G.bf*eV2,G.tf*eV2,{f:[60,80,110],c:[60,80,110],e:0.2});
+  D.ret(xc-G.bf*eV2/2,YV(yBotV-G.tf),G.bf*eV2,G.tf*eV2,{f:[60,80,110],c:[60,80,110],e:0.2});
+  D.ret(xc-G.tw*eV2/2,YV(yTopV+G.tf),Math.max(0.3,G.tw*eV2),(G.d-2*G.tf)*eV2,{f:[60,80,110],c:[60,80,110],e:0.1});
+  var rr=Math.max(0.7,G.dbMm*eV2/2);
+  rows.forEach(function(r){ [-1,1].forEach(function(sx){ D.circ(xc+sx*G.g*eV2/2,YV(r),rr,{f:[255,255,255],c:[20,20,20],e:0.35}); }); });
+  D.cotaH(xc-G.g*eV2/2,xc+G.g*eV2/2,yv0+hD+4,"g "+nf(G.g));
+  D.cotaH(xc-bpD/2,xc+bpD/2,yv0+hD+10,"bp "+nf(G.bp));
+  D.txt(W-2,H-2,"[mm]",{c:CCOT,fs:5.0,al:"right"});
+  return D;
+}
+
 function placaBaseCalc(){
 
   /* ===================== 1. ENTRADAS ===================== */
@@ -21896,6 +22269,76 @@ const CALCS={
     croqui:chapaSimplesCroqui,
     calcular:chapaSimplesCalc
   },
+  chapa_topo:{
+    titulo:"Ligação de momento viga–pilar com chapa de topo estendida",
+    referencia:"Ligação de momento viga–pilar com chapa de topo estendida, configurações 4E (sem nervura) e 4ES (com nervura na extensão), pelo método das linhas de escoamento do AISC Design Guide 4 (2ª edição) e Design Guide 16, com as resistências de cálculo da ABNT NBR 8800. Hipótese de chapa espessa, sem efeito alavanca: a chapa é verificada por Mpl,Rd = fy·tp²·Yp/γa1 e a espessura que dispensa a alavanca é tp ≥ √(1,11·γa1·Mrd,paraf/(fy·Yp)); os parafusos resistem a Mrd = 2·Ft,Rd·(h0 + h1) com Ft,Rd = 0,75·Ab·fub/γa2 (item 6.3.3.1). Cortante pelos quatro parafusos da mesa comprimida com Fv,Rd do item 6.3.3.2 e pressão de contato 2,4·db·t·fu/γa2 na chapa e na mesa do pilar. Cisalhamento da extensão da chapa (4E) por escoamento e ruptura. Mesa do pilar à flexão pelas linhas de escoamento Yc do DG 4, com e sem enrijecedores; alma do pilar por escoamento local (5.7.3) e enrugamento (5.7.4) com N = tfb + 2w + 2tp; painel de alma ao cortante; dimensionamento do par de enrijecedores e da chapa de reforço quando necessários. Soldas mesa–chapa (penetração total ou filete) e alma–chapa pelos itens 6.2.5 e 6.2.6. Coeficientes γa1 = 1,10, γa2 = 1,35 e γw2 = 1,35. Fora do escopo: 8E/8ES, sismo (AISC 358), fadiga e a verificação da viga e do pilar como barras.",
+    campos:[
+      {tipo:"head",label:"Esforços de cálculo na ligação"},
+      {id:"ctMsd",label:"MOMENTO de cálculo  Msd",unidade:"kNm",tipo:"number",valor:141,step:"5"},
+      {id:"ctVsd",label:"CORTANTE de cálculo  Vsd",unidade:"kN",tipo:"number",valor:234,step:"5"},
+      {id:"ctNsd",label:"NORMAL na viga  Nsd  (positivo = TRAÇÃO; compressão não soma)",unidade:"kN",tipo:"number",valor:68,step:"5"},
+      {id:"ctTipo",label:"CONFIGURAÇÃO da chapa",tipo:"select",valor:"4E",opcoes:[
+        {v:"4E",t:"4E — estendida, 4 parafusos na tração, sem nervura"},
+        {v:"4ES",t:"4ES — estendida, com nervura na extensão (Yp maior)"}]},
+      {tipo:"head",label:"Viga"},
+      {id:"ctD",label:"ALTURA d da viga",unidade:"mm",tipo:"number",valor:400,step:"10"},
+      {id:"ctBf",label:"LARGURA bf da mesa",unidade:"mm",tipo:"number",valor:400,step:"10"},
+      {id:"ctTf",label:"ESPESSURA tf da mesa",unidade:"mm",tipo:"number",valor:20,step:"0.5"},
+      {id:"ctTw",label:"ESPESSURA tw da alma",unidade:"mm",tipo:"number",valor:12,step:"0.5"},
+      {id:"ctAcoV",label:"AÇO da viga",tipo:"select",valor:"A572G50",opcoes:[
+        {v:"A36",t:"ASTM A36 / MR250 / Q235  (fy 250 MPa)"},
+        {v:"A572G42",t:"ASTM A572 Gr.42  (fy 290 MPa)"},
+        {v:"A572G50",t:"ASTM A572 Gr.50 / AR350 / Q345  (fy 345 MPa)"},
+        {v:"A588",t:"ASTM A588  (fy 345 MPa)"},
+        {v:"A992",t:"ASTM A992  (fy 345 MPa)"}]},
+      {tipo:"head",label:"Chapa de topo — 0 = a calculadora propõe"},
+      {id:"ctAcoCh",label:"AÇO da chapa",tipo:"select",valor:"A36",opcoes:[
+        {v:"A36",t:"ASTM A36 / MR250  (fy 250 · fu 400 MPa)"},
+        {v:"A572G50",t:"ASTM A572 Gr.50 / Q345  (fy 345 · fu 450 MPa)"}]},
+      {id:"ctBp",label:"LARGURA bp da chapa   (0 = bf + 25 mm)",unidade:"mm",tipo:"number",valor:0,step:"5"},
+      {id:"ctTp",label:"ESPESSURA tp da chapa   (0 = propor a comercial)",unidade:"mm",tipo:"number",valor:0,step:"1"},
+      {id:"ctG",label:"GABARITO g entre as duas colunas de parafusos",unidade:"mm",tipo:"number",valor:150,step:"5"},
+      {id:"ctPfo",label:"DISTÂNCIA pfo — face externa da mesa tracionada ao parafuso da extensão",unidade:"mm",tipo:"number",valor:50,step:"5"},
+      {id:"ctPfi",label:"DISTÂNCIA pfi — face interna da mesa ao parafuso interno",unidade:"mm",tipo:"number",valor:50,step:"5"},
+      {id:"ctDe",label:"BORDA de da extensão — parafuso à borda da chapa",unidade:"mm",tipo:"number",valor:45,step:"5"},
+      {tipo:"head",label:"Parafusos"},
+      {id:"ctEspec",label:"ESPECIFICAÇÃO",tipo:"select",valor:"ISO88",opcoes:[
+        {v:"ISO88",t:"ISO 4016 classe 8.8 — alta resistência"},
+        {v:"ISO109",t:"ISO 4016 classe 10.9 — alta resistência"},
+        {v:"A325",t:"ASTM F3125 A325"},
+        {v:"A490",t:"ASTM F3125 A490"}]},
+      {id:"ctDiam",label:"DIÂMETRO   (AUTO = o menor que passa)",tipo:"select",valor:"AUTO",opcoes:[
+        {v:"AUTO",t:"AUTO — menor diâmetro que atende"},
+        {v:"M16",t:"M16"},{v:"M20",t:"M20"},{v:"M22",t:"M22"},{v:"M24",t:"M24"},{v:"M27",t:"M27"},{v:"M30",t:"M30"},
+        {v:"P0.750",t:'3/4"'},{v:"P0.875",t:'7/8"'},{v:"P1.000",t:'1"'},{v:"P1.125",t:'1 1/8"'},{v:"P1.250",t:'1 1/4"'}]},
+      {id:"ctRosca",label:"ROSCA no plano de corte",tipo:"select",valor:"N",opcoes:[
+        {v:"N",t:"Sim — rosca no plano de corte (conservador)"},
+        {v:"X",t:"Não — rosca fora do plano de corte"}]},
+      {tipo:"head",label:"Pilar — a mesa que recebe a chapa"},
+      {id:"ctDc",label:"ALTURA dc do pilar",unidade:"mm",tipo:"number",valor:400,step:"10"},
+      {id:"ctBcf",label:"LARGURA bcf da mesa do pilar",unidade:"mm",tipo:"number",valor:400,step:"10"},
+      {id:"ctTcf",label:"ESPESSURA tcf da mesa do pilar",unidade:"mm",tipo:"number",valor:20,step:"0.5"},
+      {id:"ctTwc",label:"ESPESSURA twc da alma do pilar",unidade:"mm",tipo:"number",valor:12,step:"0.5"},
+      {id:"ctAcoP",label:"AÇO do pilar",tipo:"select",valor:"A572G50",opcoes:[
+        {v:"A36",t:"ASTM A36 / Q235  (fy 250 MPa)"},
+        {v:"A572G50",t:"ASTM A572 Gr.50 / Q345  (fy 345 MPa)"},
+        {v:"A992",t:"ASTM A992  (fy 345 MPa)"}]},
+      {id:"ctEnr",label:"ENRIJECEDORES na alma do pilar, alinhados às mesas da viga",tipo:"select",valor:"SIM",opcoes:[
+        {v:"SIM",t:"Sim — par de enrijecedores em cada mesa"},
+        {v:"NAO",t:"Não — mesa e alma do pilar sem enrijecedor"}]},
+      {id:"ctPos",label:"POSIÇÃO da ligação no pilar",tipo:"select",valor:"MEIO",opcoes:[
+        {v:"MEIO",t:"Ao longo do pilar (a mais de d do topo)"},
+        {v:"TOPO",t:"No topo do pilar (força local a menos de d da extremidade)"}]},
+      {tipo:"head",label:"Soldas"},
+      {id:"ctSoldaMesa",label:"SOLDA mesa da viga–chapa",tipo:"select",valor:"CJP",opcoes:[
+        {v:"CJP",t:"Penetração total — a recomendada pelo DG 4"},
+        {v:"FIL",t:"Filete dos dois lados da mesa"}]},
+      {id:"ctElet",label:"ELETRODO",tipo:"select",valor:"E70",opcoes:[
+        {v:"E70",t:"E70XX — fw 485 MPa"},{v:"E80",t:"E80XX — fw 550 MPa"}]}
+    ],
+    croqui:chapaTopoCroqui,
+    calcular:chapaTopoCalc
+  },
   placa_base:{
     titulo:"Placa de base de pilar — aço, concreto e chumbadores",
     referencia:"Dimensionamento e verificação de placa de base exposta de pilar metálico, com esforço normal de compressão ou de tração, momento fletor nos dois eixos e esforço cortante, conforme ABNT NBR 8800:2024, ACI 318:2025, ABNT NBR 6118:2023 e AISC Design Guide 1 (3ª edição, 2024). Pressão de contato no concreto pelo item 6.6.5 da NBR 8800, com σc,Rd = 0,85·fck/γc·√(A2/A1) limitado a 1,7·fck/γc e A2 obtido do contorno homotético dentro do bloco. Excentricidade crítica e = ½(H − N/(B·σc,Rd)) separando pequena de grande excentricidade; na grande excentricidade a tensão é fixada em σc,Rd, que é a hipótese que torna o problema determinado, e o comprimento do bloco comprimido sai de y = (a + H/2) − √[(a + H/2)² − 2(M + N·a)/(B·σc,Rd)], válida tanto para compressão quanto para tração com a convenção de N positivo em compressão. Flexão da placa pelos balanços m = (lx − 0,95d)/2 e n = (ly − 0,80bf)/2 do AISC DG 1, com a correção do apêndice B.4 quando o bloco comprimido é mais curto que o balanço, e pelo momento da tração nos chumbadores espalhada na largura efetiva por dispersão a 45°; espessura por tp ≥ √(4·γa1·MSd/fy). Chumbador à tração por escoamento da seção bruta e ruptura da seção líquida com Ae = 0,75·Ag. Ancoragem no concreto verificada por duas vias em paralelo: as disposições construtivas da Tabela 18 da NBR 8800:2024, que dispensam os estados-limites do concreto quando integralmente atendidas, e o ACI 318:2025 completo, com cone de concreto (Nb = kc·√fck·hef^1,5, áreas projetadas ANc e ANco e os fatores ψec, ψed, ψc, ψcp e ψcm), arrancamento junto à porca (8·Abrg·fck), ruptura lateral do concreto quando ca1 < 0,4·hef, ruptura na borda por cortante, pryout e a interação de potência 5/3. Cortante por atrito com μ = 0,45 e τc,Rd = 0,2·fck/γc limitado a 4 MPa, por barra de cisalhamento dimensionada para a totalidade do cortante com A2/A1 = 4, ou pelos chumbadores com a interação tração-flexão-corte do item 6.7.2.5 da NBR 8800:2024. Flexão oblíqua pelo método aproximado do AISC DG 1 com envoltória de expoente α. Parte civil com os mínimos de bloco e armadura da Tabela 18, comprimento de ancoragem reta e com gancho pela NBR 6118:2023, e a armadura suplementar de cone e de fendilhamento quando os estados-limites do concreto não passam. Coeficientes γa1 = 1,10, γa2 = 1,35, γc = 1,40 e γs = 1,15. Fora do escopo: dimensionamento do bloco pela NBR 6118, placa enrijecida, base embutida, fadiga, sismo e chumbador químico de pós-concretagem, cuja resistência ao arrancamento tem de vir de ensaio do fabricante.",
@@ -22866,7 +23309,7 @@ const SIGLAS_CAP=("ABNT ANSI ASME ASTM AGMA CEMA CREA CONFEA DAIDO IWRC SEW NBR 
   "MCC NR RRT ART IEC UF PVC ABS EPDM PTFE CGS ANSI EPC MDF SCU CIP OSHA ATEX IP IEEE "+
   "BSW UNC NPT DNV EEUA FLT ELT CSS APF TON RPM CPM GPM PSI CV HP KVA MVA "+
   "MJ MW MWH GJ TJ MN KN KV GW VA HZ DB PPM PPB BTU MMBTU NTU TDS SCFM CFM "+
-  "AWG NEMA IPT IPEN CBS CAD BIM QCD HDRN PEAD PEBD PP PE PU EPDM XPS EPS").split(" ");
+  "AWG NEMA IPT IPEN CBS CAD BIM QCD HDRN PEAD PEBD PP PE PU EPDM XPS EPS CJP DG").split(" ");
 function capNorm(t){
   var s0=String(t==null?"":t);
   if(!s0) return s0;
@@ -25905,6 +26348,30 @@ function gerarRelatorio(){
       nt(XL,li,"FORA DO ESCOPO: dimensionamento do bloco pela NBR 6118 (flexao, cisalhamento, puncao, fissuracao), placa enrijecida, base embutida,",150,60,45,5.4); li+=3.5;
       nt(XL,li,"fadiga, sismo, chumbador protendido e ancoragem quimica de pos-concretagem, cuja resistencia tem de vir de ensaio do fabricante.",120,130,150,5.4);
 
+    } else if(G.tipo==="chapatopo"){
+      doc.setFillColor(14,27,46); doc.rect(0,0,210,20,"F");
+      doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(11);
+      doc.text(san("MEMORIAL DE CÁLCULO CONSOLIDADO"),14,11);
+      doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(200,215,235);
+      doc.text(san((G.nRep===0?"Nenhuma verificação reprovada":G.nRep+" verificacao(oes) REPROVADA(S)")+
+        "   -   "+G.tipoLig+" "+G.bp.toFixed(0)+" x "+G.tp.toFixed(1)+" mm  ·  8 x "+G.nomeB),14,16);
+      doc.autoTable({startY:24,theme:"grid",margin:{left:14,right:14},
+        head:[[san("N"),san("Verificacao"),san("Equação / base"),san("Resultado"),san("Criterio"),san("Status")]],
+        body:G.MEM.map(function(m){ return m.map(san); }),
+        styles:{fontSize:6.2,cellPadding:1.1,overflow:"linebreak",lineColor:[205,215,228],lineWidth:0.15},
+        headStyles:{fillColor:[14,27,46],textColor:[255,255,255],fontSize:6.4},
+        columnStyles:{0:{cellWidth:7,halign:"center"},1:{cellWidth:34},2:{cellWidth:42},3:{cellWidth:32},4:{cellWidth:37},5:{cellWidth:30,halign:"center",fontStyle:"bold"}},
+        didParseCell:function(d){
+          if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="REPROVADO"){ d.cell.styles.fillColor=[253,232,232]; d.cell.styles.textColor=[150,30,30]; }
+          else if(d.section==="body"&&String(d.row.raw[5]).toUpperCase()==="VERIFICAR"){ d.cell.styles.fillColor=[255,248,225]; } }});
+      doc.addPage();
+      doc.setFillColor(14,27,46); doc.rect(0,0,W,20,"F");
+      try{ if(REPORT_LOGO&&REPORT_LOGO.complete) doc.addImage(REPORT_LOGO,"PNG",10,3,42,14); }catch(e){}
+      doc.setTextColor(244,247,250); doc.setFont("helvetica","bold"); doc.setFontSize(12);
+      doc.text(san("Croqui esquemático — "+CUR_EQ.modelo+(tagVal?"  (TAG: "+tagVal+")":"")),60,12);
+      doc.setFont("helvetica","normal");
+      var DT=chapaTopoCroqui(G);
+      pdfDe(DT,doc,15,28,180/DT.w);
     } else if(G.tipo==="chapasimples"){
       if(G.MEM&&G.MEM.length){
         doc.setFillColor(14,27,46); doc.rect(0,0,210,20,"F");
