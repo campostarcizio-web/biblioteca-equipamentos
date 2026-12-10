@@ -1,8 +1,8 @@
 {
  "meta": {
   "titulo": "ProjectARK · Pré-dimensionamento de Equipamentos",
-  "versao": "2.21.0",
-  "atualizado_em": "2026-11-29",
+  "versao": "2.22.0",
+  "atualizado_em": "2026-12-10",
   "observacao": "Ferramenta de pré-dimensionamento de equipamentos mecânicos. Os resultados são estimativas iniciais (pré-projeto) e não substituem o cálculo detalhado nem a folha de dados do fabricante.",
   "menu": [
    {
@@ -124,7 +124,8 @@
      "Solda — filete e chanfro",
      "Chapa Gusset (nó de contraventamento)",
      "Chapa Simples soldada ao Pilar (shear tab)",
-     "Placa de Base de Pilar (aço, concreto e chumbadores)"
+     "Placa de Base de Pilar (aço, concreto e chumbadores)",
+     "Chapa de Topo (ligação de momento viga-pilar)"
     ]
    }
   ],
@@ -1168,7 +1169,28 @@
    "resumo_en": "Bracing gusset plate: Whitmore section in tension and compression, the three effective-length methods side by side with the spread measured, and the brace force distributed to the beam and column interfaces.",
    "grupo_en": "Connections",
    "subgrupo_en": "Gusset Plate (bracing node)"
+  },
+  {
+   "id": "ligacao-chapa-topo",
+   "grupo": "Ligações",
+   "subgrupo": "Chapa de Topo (ligação de momento viga-pilar)",
+   "subtipo": "Chapa de topo estendida 4E e 4ES pelas linhas de escoamento do AISC DG 4/16, com parafusos, chapa, mesa e alma do pilar, enrijecedores e soldas",
+   "fabricante": "Pré-dimensionamento",
+   "modelo": "Ligação de Momento com Chapa de Topo",
+   "calculadora": "chapa_topo",
+   "descricao": "A ligação rígida aparafusada mais usada em pórtico: a viga recebe uma chapa soldada na ponta e é aparafusada na mesa do pilar, com uma linha de parafusos acima da mesa tracionada (a extensão) e outra logo abaixo dela. O momento vira um binário entre as mesas; na mesa tracionada, quatro parafusos seguram a força, e a chapa e a mesa do pilar dobram em volta deles. A calculadora usa o método das linhas de escoamento do AISC Design Guide 4 e 16: a chapa é dimensionada espessa o bastante para não haver efeito alavanca, e então cada parafuso trabalha com a tração nominal, Mrd = 2·Ft,Rd·(h0 + h1). Verifica a chapa à flexão e ao cisalhamento da extensão, a espessura que dispensa a alavanca, o cortante e a pressão de contato dos parafusos, a mesa do pilar à flexão com e sem enrijecedores, o escoamento local e o enrugamento da alma do pilar, o painel de alma, e as soldas da mesa e da alma. Quando o pilar não passa, diz a espessura do enrijecedor e da chapa de reforço. Com diâmetro AUTO e espessura 0, propõe o menor parafuso e a chapa comercial que atendem.",
+   "referencia": "AISC Design Guide 4 (2ª ed.) e Design Guide 16, linhas de escoamento 4E e 4ES, com resistências da ABNT NBR 8800: parafusos (6.3.3), soldas (6.2), alma do pilar sob força localizada (5.7.3 e 5.7.4) e cisalhamento. Coeficientes γa1 = 1,10, γa2 = 1,35 e γw2 = 1,35.",
+   "resumo": "Ligação de momento viga-pilar com chapa de topo estendida: parafusos, chapa, mesa e alma do pilar, enrijecedores e soldas.",
+   "normas": [
+    "NBR 8800:2024",
+    "AISC DG4",
+    "AISC DG16"
+   ],
+   "modelo_en": "Extended End-Plate Moment Connection",
+   "resumo_en": "Extended end-plate beam-to-column moment connection: bolts, plate, column flange and web, stiffeners and welds.",
+   "grupo_en": "Connections",
+   "subgrupo_en": "Extended End-Plate (moment connection)"
   }
  ],
- "versao": "2.21.0"
+ "versao": "2.22.0"
 }
